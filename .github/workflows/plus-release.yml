@@ -49,12 +49,14 @@ jobs:
           - os: macos-latest
             args: --mac dmg --arm64
             files: dist/*.dmg
-          - os: ubuntu-latest
+          # 22.04: electron-builder's AppImage tools fail with newer glibc; older glibc = wider Linux support
+          - os: ubuntu-22.04
             args: --linux AppImage deb --x64
             files: |
               dist/*.AppImage
               dist/*.deb
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -86,21 +88,31 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Publishes whatever was built (a platform that failed, e.g. a macOS runner that never started, can be added
+  # later with "Re-run failed jobs": its files are then uploaded to the existing release)
   release:
     needs: [check, build]
+    if: ${{ !cancelled() && needs.check.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           path: out
           merge-multiple: true
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
         run: |
           ls -la out
-          gh release create "${{ needs.check.outputs.tag }}" out/* --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "Publii Plus ${{ needs.check.outputs.version }}" \
-            --notes-file "release-notes/${{ needs.check.outputs.tag }}.md"
+          test -n "$(ls out)" || { echo "Nothing was built"; exit 1; }
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Publii Plus ${{ needs.check.outputs.version }}" \
+              --notes-file "release-notes/$TAG.md"
+          fi
