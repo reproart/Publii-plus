@@ -1,39 +1,41 @@
-# Publii Plus: release on a version tag (v<plusVersion>, e.g. v0.13.0).
+# Publii Plus: release of the version in app/back-end/plus/version.json.
+# Start it in Actions -> Release -> Run workflow (on master), or push a tag v<plusVersion>.
 # Builds unsigned installers for Windows, macOS (Apple Silicon) and Linux and publishes a GitHub release
-# with the notes from release-notes/<tag>.md.
+# (tag v<plusVersion> on the built commit) with the notes from release-notes/v<plusVersion>.md.
 name: Release
 
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
-    inputs:
-      tag:
-        description: 'Existing tag to release (e.g. v0.13.0)'
-        required: true
 
 permissions:
   contents: write
-
-env:
-  TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
 jobs:
   check:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
       - id: v
-        name: Tag matches app/back-end/plus/version.json
+        name: Version, tag and release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           version=$(node -p "require('./app/back-end/plus/version.json').plusVersion")
-          test "v$version" = "$TAG" || { echo "Tag $TAG does not match plusVersion $version"; exit 1; }
-          test -f "release-notes/$TAG.md" || { echo "release-notes/$TAG.md is missing"; exit 1; }
+          tag="v$version"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match plusVersion $version"; exit 1
+          fi
+          test -f "release-notes/$tag.md" || { echo "release-notes/$tag.md is missing"; exit 1; }
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Release $tag already exists - bump plusVersion first"; exit 1
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   build:
     needs: check
@@ -55,8 +57,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
@@ -91,8 +91,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
       - uses: actions/download-artifact@v4
         with:
           path: out
@@ -102,6 +100,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -la out
-          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" \
+          gh release create "${{ needs.check.outputs.tag }}" out/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
             --title "Publii Plus ${{ needs.check.outputs.version }}" \
-            --notes-file "release-notes/$TAG.md"
+            --notes-file "release-notes/${{ needs.check.outputs.tag }}.md"

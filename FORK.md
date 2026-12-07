@@ -76,8 +76,8 @@ npm run prod
   покажет предупреждение («Подробнее» → «Выполнить в любом случае»).
 - Если Electron ругается на версию нативного модуля: `npx electron-builder install-app-deps`.
 - **Релиз**: увеличить `plusVersion` в `app/back-end/plus/version.json`, написать `release-notes/v<версия>.md`,
-  запушить тег `v<версия>` — workflow **Release** соберёт установщики (Windows x64, macOS Apple Silicon, Linux
-  AppImage/deb; без подписи) и опубликует GitHub Release. Имена файлов — `Publii-Plus-<версия Plus>-<os>-<arch>`.
+  запустить Actions → **Release** → Run workflow (на master) или запушить тег `v<версия>` — workflow соберёт установщики (Windows x64, macOS Apple Silicon, Linux
+  AppImage/deb; без подписи) и опубликует GitHub Release с тегом `v<версия>`. Имена файлов — `Publii-Plus-<версия Plus>-<os>-<arch>`.
 
 ## Расширения
 
