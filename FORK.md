@@ -34,7 +34,7 @@ Publii Plus — форк [GetPublii/Publii](https://github.com/GetPublii/Publii)
 | `app/src/components/AppPlugins.vue`, `AppThemes.vue` | `<plus-slot name="app-plugins" / "app-themes">` под заголовком | менеджер расширений, мастерская плагинов |
 | `app/back-end/modules/render-html/renderer-plugins.js` | одна строка перед `module.exports`: если задана переменная `PUBLII_PLUS_HOOK_LOG`, подключается `plus/hook-logger.js` | журнал хуков мастерской плагинов (без переменной поведение не меняется) |
 | `README.md` | заметка о форке в начале файла | ссылка на этот документ |
-| `.github/workflows/plus-*.yml` | новые файлы | CI, сборка Windows, синхронизация с upstream |
+| `.github/workflows/plus-*.yml` | новые файлы | CI, сборка Windows, релизы, синхронизация с upstream |
 
 ## Данные и совместная работа с официальным Publii
 
@@ -75,6 +75,9 @@ npm run prod
   скачать — Actions → Build Windows → последний запуск → Artifacts. При первом запуске SmartScreen
   покажет предупреждение («Подробнее» → «Выполнить в любом случае»).
 - Если Electron ругается на версию нативного модуля: `npx electron-builder install-app-deps`.
+- **Релиз**: увеличить `plusVersion` в `app/back-end/plus/version.json`, написать `release-notes/v<версия>.md`,
+  запушить тег `v<версия>` — workflow **Release** соберёт установщики (Windows x64, macOS Apple Silicon, Linux
+  AppImage/deb; без подписи) и опубликует GitHub Release. Имена файлов — `Publii-Plus-<версия Plus>-<os>-<arch>`.
 
 ## Расширения
 

@@ -1,0 +1,107 @@
+# Publii Plus: release on a version tag (v<plusVersion>, e.g. v0.13.0).
+# Builds unsigned installers for Windows, macOS (Apple Silicon) and Linux and publishes a GitHub release
+# with the notes from release-notes/<tag>.md.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to release (e.g. v0.13.0)'
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - id: v
+        name: Tag matches app/back-end/plus/version.json
+        run: |
+          version=$(node -p "require('./app/back-end/plus/version.json').plusVersion")
+          test "v$version" = "$TAG" || { echo "Tag $TAG does not match plusVersion $version"; exit 1; }
+          test -f "release-notes/$TAG.md" || { echo "release-notes/$TAG.md is missing"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            args: --win --x64
+            files: dist/*.exe
+          - os: macos-latest
+            args: --mac dmg --arm64
+            files: dist/*.dmg
+          - os: ubuntu-latest
+            args: --linux AppImage deb --x64
+            files: |
+              dist/*.AppImage
+              dist/*.deb
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            app/package-lock.json
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm ci --prefix app
+      - name: Build UI
+        run: |
+          npm run prepare-editor
+          npm run prod
+      - name: Package
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: >
+          npx electron-builder build ${{ matrix.args }} --publish never
+          '-c.artifactName=Publii-Plus-${{ needs.check.outputs.version }}-${os}-${arch}.${ext}'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.os }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la out
+          gh release create "$TAG" out/* --repo "$GITHUB_REPOSITORY" \
+            --title "Publii Plus ${{ needs.check.outputs.version }}" \
+            --notes-file "release-notes/$TAG.md"
