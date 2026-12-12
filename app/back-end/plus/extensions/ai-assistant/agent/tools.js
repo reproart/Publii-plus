@@ -342,6 +342,74 @@ const TOOLS = [
         }
     },
     {
+        name: 'wp_import_scan',
+        kind: 'read',
+        description: 'WordPress import of this website: what the configured WordPress database dump holds (post types, counts, ' +
+            'languages, tags/categories and how they are mapped), what the import would create, and the last imports. ' +
+            'Pass "file" (path to a .sql/.sql.gz dump) to read another dump.',
+        parameters: { type: 'object', properties: { file: { type: 'string', description: 'Path of the dump (optional)' } }, additionalProperties: false },
+        run: async (args, ctx) => {
+            if (!ctx.wpImport) throw new Error('The WordPress import extension is not available.');
+
+            const info = await ctx.wpImport.scan(ctx.site, args.file || '');
+            const status = ctx.wpImport.status(ctx.site);
+
+            return {
+                dump: info.dumpFile,
+                wordpress: info.scan.site,
+                languages: Object.fromEntries(Object.entries(info.mapping.languages).map(([l, c]) => [l, { website: c.site || '(not imported)', path: info.langPaths[l] || '/' }])),
+                types: info.mapping.types.map(t => ({
+                    type: t.type,
+                    enabled: t.enabled,
+                    published: t.count,
+                    fields: t.fields,
+                    tags: t.tags,
+                    terms: Object.fromEntries(Object.entries(t.terms).filter(([, r]) => r.action !== 'skip'))
+                })),
+                wouldImport: info.preview.types,
+                sample: info.sample,
+                importedItems: status.imported,
+                lastImports: status.last ? [status.last] : []
+            };
+        }
+    },
+    {
+        name: 'wp_import_run',
+        kind: 'write',
+        alwaysAsk: true,
+        description: 'Run the WordPress import with its saved settings (the user configures them in Tools → WordPress import): ' +
+            'creates/updates posts in the language websites with images, galleries and maps, writes redirects. Posts edited in Publii are kept ' +
+            'unless force is true. "limit" imports only the first N items (a trial run).',
+        parameters: {
+            type: 'object',
+            properties: {
+                limit: { type: 'integer', minimum: 1, description: 'Only the first N items' },
+                force: { type: 'boolean', description: 'Overwrite posts changed in Publii after the import' }
+            },
+            additionalProperties: false
+        },
+        async plan (args, ctx) {
+            if (!ctx.wpImport) throw new Error('The WordPress import extension is not available.');
+
+            const info = await ctx.wpImport.scan(ctx.site, '');
+            const sites = Object.entries(info.mapping.languages).filter(([, c]) => c.site).map(([l, c]) => `${l} → ${c.site}`);
+            const total = info.preview.types.reduce((n, t) => n + t.items, 0);
+
+            return {
+                title: `Import ${args.limit ? Math.min(args.limit, total) : total} WordPress item(s) into ${sites.join(', ')}` + (args.force ? ' (overwrite edited posts)' : ''),
+                details: [
+                    ...info.preview.types.map(t => `${t.type}: ${t.items} items, ${t.images} images`),
+                    `Dump: ${info.dumpFile}`
+                ],
+                diff: '',
+                async apply () {
+                    const entry = await ctx.wpImport.run(ctx.site, { trigger: 'agent', limit: args.limit || 0, force: !!args.force });
+                    return { result: { created: entry.created, updated: entry.updated, unchanged: entry.unchanged, keptEdited: entry.edited, translationsLinked: entry.adopted, redirects: entry.redirects, problems: entry.errors.slice(0, 20), error: entry.error } };
+                }
+            };
+        }
+    },
+    {
         name: 'publish_site',
         kind: 'write',
         alwaysAsk: true,

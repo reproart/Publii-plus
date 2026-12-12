@@ -8,7 +8,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { createEngine } = require('./engine');
+const { createEngine, contentHash, metaOf } = require('./engine');
 const { translatePost, languageName } = require('./translate');
 
 const MIN_INTERVAL = 5;
@@ -344,6 +344,44 @@ function createService ({ appDir, engine, sites = () => ({}), makeGenerate, tran
         /** Translate again even when the translation was changed in the target website (or linked) */
         overwrite (site, sourceId, target) {
             return run(site, { trigger: 'manual', only: [{ sourceId: Number(sourceId), target }], force: true, limit: 1 });
+        },
+        /**
+         * Existing translations made elsewhere (e.g. imported from WordPress): pairs [{ sourceId, targetId }] count as
+         * up to date now, and a later change of the source post is translated again.
+         */
+        adopt (site, target, pairs) {
+            if (running.has(site)) throw new Error('Translations of this website are running – try again when they finish.');
+
+            const state = loadState(site);
+            const posts = new Map(engine.source(site).posts.map(p => [p.id, p]));
+            const modified = engine.withSite(target, db => new Map(db.prepare("SELECT id, modified_at FROM posts WHERE status NOT LIKE '%is-page%'").all().map(r => [r.id, Number(r.modified_at)])));
+            let adopted = 0;
+
+            for (const { sourceId, targetId } of pairs || []) {
+                const post = posts.get(Number(sourceId));
+
+                if (!post || !modified.has(Number(targetId))) continue;
+
+                const old = engine.entryOf(state, post.id, target);
+
+                engine.setEntry(state, post.id, target, {
+                    targetId: Number(targetId),
+                    title: post.title,
+                    hash: contentHash(post),
+                    meta: metaOf(post),
+                    targetModified: modified.get(Number(targetId)),
+                    translatedAt: now(),
+                    createdAt: old && old.createdAt ? old.createdAt : now(),
+                    unresolved: 0,
+                    adopted: true
+                });
+                delete state.errors[post.id + '>' + target];
+                adopted++;
+            }
+
+            state.revision = (state.revision || 0) + 1;
+            writeJson(stateFile(site), state);
+            return { adopted };
         },
         /** Forget a translation (deleted in the target website): the next run creates it again */
         forget (site, sourceId, target) {

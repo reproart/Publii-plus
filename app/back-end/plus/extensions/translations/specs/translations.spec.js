@@ -381,4 +381,21 @@ describe('Publii Plus: translations – mirroring posts into language websites',
         await t.service.tick();
         assert.equal(t.service.status('en').lastRunAt, runAt, 'not before the interval');
     });
+    it('adopts translations made elsewhere (WordPress import): current now, translated again after a change', async () => {
+        const t = setup();
+        const a = t.post('en', { title: 'Heart', slug: 'heart', text: 'Version one' });
+        const ruA = t.post('ru', { title: 'Сердце', slug: 'heart', text: 'Версия один' });
+        t.service.save('en', { targets: [{ site: 'ru' }] });
+
+        assert.deepEqual(t.service.adopt('en', 'ru', [{ sourceId: a, targetId: ruA }, { sourceId: 999, targetId: ruA }]), { adopted: 1 });
+        assert.equal(t.service.status('en').items.find(i => i.sourceId === a).state, 'current');
+        assert.equal(t.calls.length, 0);
+
+        t.tick(60000);
+        await new Promise(r => setTimeout(r, 1100));
+        t.data.updatePost('en', a, { text: 'Version two' });
+        assert.equal(t.service.status('en').items.find(i => i.sourceId === a).state, 'outdated');
+        await t.service.run('en');
+        assert.equal(t.data.readPost('ru', ruA).text, '[ru] Version two');
+    });
 });

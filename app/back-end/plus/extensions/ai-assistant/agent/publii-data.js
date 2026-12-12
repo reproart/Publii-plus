@@ -204,7 +204,7 @@ function createPubliiData ({ app, modules = {} }) {
             else helper.delete();
         },
 
-        /** Change only the given fields: title, slug, text, status, tags, metaTitle, metaDescription. */
+        /** Change only the given fields: title, slug, text, status, tags, metaTitle, metaDescription, viewSettings (merged). */
         updatePost (site, id, fields) {
             const r = row(site, id);
             const handle = db(site);
@@ -248,6 +248,14 @@ function createPubliiData ({ app, modules = {} }) {
 
                 handle.prepare("DELETE FROM posts_additional_data WHERE post_id = @id AND key = '_core'").run({ id: r.id });
                 handle.prepare("INSERT INTO posts_additional_data VALUES(null, @id, '_core', @value)").run({ id: r.id, value: JSON.stringify(c) });
+            }
+
+            if (fields.viewSettings && typeof fields.viewSettings === 'object') {
+                const old = handle.prepare("SELECT value FROM posts_additional_data WHERE post_id = @id AND key = 'postViewSettings'").get({ id: r.id });
+                const merged = { ...parseJson(old && old.value, {}), ...fields.viewSettings };
+
+                handle.prepare("DELETE FROM posts_additional_data WHERE post_id = @id AND key = 'postViewSettings'").run({ id: r.id });
+                handle.prepare("INSERT INTO posts_additional_data VALUES(null, @id, 'postViewSettings', @value)").run({ id: r.id, value: JSON.stringify(merged) });
             }
 
             if (Array.isArray(fields.tags)) {

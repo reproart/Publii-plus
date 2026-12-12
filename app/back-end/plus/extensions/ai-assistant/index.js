@@ -224,11 +224,16 @@ module.exports = {
 
             try { siteCheck = require('../site-check').getService(); } catch (e) { /* extension not loaded */ }
 
+            let wpImport = null;
+
+            try { wpImport = require('../wp-import').getService(); } catch (e) { /* extension not loaded */ }
+
             return {
                 site,
                 data,
                 inbox,
                 siteCheck,
+                wpImport,
                 altTexts,
                 theme: themes,
                 markdownToHtml,

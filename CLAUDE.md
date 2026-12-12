@@ -67,3 +67,8 @@ batches + fields/tags request, links.js maps `#INTERNAL_LINK#` to the target sit
 engine.js plan/write into other sites' DBs – opened synchronously only for one write via `app.setDbForSite`/`closeDbForSite`,
 index.js service/scheduler/state in `config/publii-plus-translations/`) + `app/src/plus/extensions/translations/` (slot `site-tools`).
 Uses `require('../ai-assistant').getStore()` for providers. Same slug in every language; source DB is never written.
+
+WordPress import: `app/back-end/plus/extensions/wp-import/` (dump.js streams .sql/.sql.gz INSERTs of the content tables, model.js
+meta/terms/attachments + scan + PHP unserialize, convert.js presets/mapping → items per language (wpautop, ref from title, Google Maps →
+[map], gallery markup, _redirects), writer.js posts + images via Publii's uploader, index.js service/state/image cache, `adopt` into
+Translations) + `app/src/plus/extensions/wp-import/` (slot `site-tools`); agent tools `wp_import_scan` / `wp_import_run`.
