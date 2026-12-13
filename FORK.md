@@ -409,3 +409,19 @@ MySQL и без распаковки архива сайта целиком.
   unserialize, `convert.js` — сопоставление, текст, переадресации, `writer.js` — запись в сайты, `index.js` — сервис,
   картинки, IPC) + `app/src/plus/extensions/wp-import/` (слот `site-tools`). `updatePost()` в `publii-data.js`
   принимает `viewSettings`.
+
+## Тексты темы (расширение `theme-texts`)
+
+Перевод надписей темы («Read more», «Search», «Sort by», кнопки) для конкретного сайта. Publii берёт каждую надпись из
+`<сайт>/input/languages/<тема>.lang.json`, если она там есть, иначе из `<тема>.lang.json` самой темы — но экрана для
+этого файла в Publii нет.
+
+- **Где**: сайт → Theme → блок «Theme texts» → «Edit theme texts»: таблица «ключ · текст темы · текст сайта» с фильтром.
+  Пустое поле — текст темы.
+- **Готовый перевод темы**: если в теме есть `locales/<язык>.json` (например, NordicWall `locales/ru.json`) для языка
+  сайта — кнопка «Use the theme's translation (<язык>)» заполняет поля.
+- **ИИ**: «Translate empty with AI» — пустые поля переводятся на язык сайта (провайдер по умолчанию AI Assistant,
+  инструкции сайта учитываются; ответ с другим числом `%s` отбрасывается).
+- **Сохранение**: в файл пишутся только тексты, отличающиеся от темы; если таких нет — файл удаляется. Обновления темы
+  файл не затрагивают; новые надписи темы видны в таблице.
+- Код: `app/back-end/plus/extensions/theme-texts/index.js` + `app/src/plus/extensions/theme-texts/` (слот `theme-settings`).
