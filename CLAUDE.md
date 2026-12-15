@@ -48,6 +48,10 @@ Plugin workshop: `app/back-end/plus/extensions/plugin-workshop/` (copies with ba
 AI agent: `app/back-end/plus/extensions/ai-assistant/agent/` (loop with approvals/undo in `index.js`, tools in `tools.js`,
 targeted post updates on Publii's models in `publii-data.js`; tool calling = `chat()` in `providers/index.js`) +
 `app/src/plus/extensions/ai-agent/` (slot `site-sidebar`). Data specs use `node:sqlite` with `app/back-end/sql/1.0.0.sql`.
+Web tools: `agent/web.js` (checkUrl with DNS/private-address checks, hidden Electron window in session `plus-agent-web`,
+`extractInPage` runs in the page, `downloadImage`, `sanitizeSvg`), `agent/post-images.js` (gallery markup); tools `fetch_page`,
+`list_post_images`, `set_post_images`. Read tools may return `_images` (data URLs) – the loop sends them as a user message
+before the next model call. Shared Publii image upload: `app/back-end/plus/lib/upload-image.js`.
 
 Content inbox: `app/back-end/plus/extensions/content-inbox/` (front-matter.js YAML subset, sources.js GitHub trees/blobs +
 local folder, importer.js file↔post mapping/conflicts/images via Publii's uploader, publisher.js render+sync with Publii's

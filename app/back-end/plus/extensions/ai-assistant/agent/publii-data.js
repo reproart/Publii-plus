@@ -186,6 +186,17 @@ function createPubliiData ({ app, modules = {} }) {
             return !!db(site).prepare("SELECT id FROM posts WHERE id = @id AND status NOT LIKE '%is-page%' AND status NOT LIKE '%trashed%'").get({ id: Number(id) });
         },
 
+        /** Current featured image: { filename, alt, caption, credits } or null */
+        featuredImage (site, id) {
+            const r = db(site).prepare(`SELECT i.url AS url, i.additional_data AS data FROM posts AS p
+                JOIN posts_images AS i ON i.id = p.featured_image_id WHERE p.id = @id`).get({ id: Number(id) });
+
+            if (!r || !r.url) return null;
+
+            const d = parseJson(r.data, {});
+            return { filename: r.url, alt: d.alt || '', caption: d.caption || '', credits: d.credits || '' };
+        },
+
         /** Featured image from a file already in the post's media folder; null removes it. */
         setFeaturedImage (site, id, image) {
             const ImageHelper = load('helpers/image.helper.js');

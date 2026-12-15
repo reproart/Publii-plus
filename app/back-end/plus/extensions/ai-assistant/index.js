@@ -196,6 +196,15 @@ module.exports = {
         const { createUnifiedDiff } = require('../../lib/unified-diff');
         const themes = themeEditor.createService({ getSitesDir: () => ctx.appInstance && ctx.appInstance.sitesDir });
         const data = createPubliiData({ app: ctx.appInstance });
+        const webTools = require('./agent/web');
+        const { uploadImage: uploadImageTo } = require('../../lib/upload-image');
+        const app = ctx.appInstance;
+        let loader = null;
+        const web = {
+            checkUrl: url => webTools.checkUrl(url),
+            loadPage: (url, options) => (loader || (loader = webTools.createElectronLoader()))(url, options),
+            download: url => webTools.downloadImage(url)
+        };
         const { createAltService } = require('./alt-texts');
         const altTexts = createAltService({
             db: site => ctx.appInstance.getDbForSite(site),
@@ -231,6 +240,8 @@ module.exports = {
             return {
                 site,
                 data,
+                web,
+                uploadImage: (s, postId, buffer, name, type) => uploadImageTo(app, s, postId, buffer, name, type),
                 inbox,
                 siteCheck,
                 wpImport,

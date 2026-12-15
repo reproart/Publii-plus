@@ -337,7 +337,6 @@ module.exports = {
 
     register (ctx) {
         const app = ctx.appInstance;
-        const os = require('os');
         const { createPubliiData } = require('../ai-assistant/agent/publii-data');
         const DBUtils = require('../../../helpers/db.utils.js');
         const openDatabase = require('../../../helpers/db.connection.js');
@@ -362,31 +361,8 @@ module.exports = {
             }
         }
 
-        /** Publii's own image upload (copy + responsive versions + gallery thumbnail), from a temporary file */
-        async function uploadImage (site, postId, buffer, name, imageType) {
-            const ImageUploaderEvents = require('../../../events/image-uploader.js');
-            const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'publii-wp-import-'));
-            const file = path.join(tmpDir, name.replace(/[^\w.-]+/g, '-'));
-
-            try {
-                fs.writeFileSync(file, buffer);
-
-                const result = await ImageUploaderEvents.prototype.uploadImage.call(null, app, { id: postId, site, path: file, imageType });
-                const saved = result && result.baseImage && result.baseImage.newPath;
-
-                if (!saved) throw new Error(`image "${name}" could not be processed`);
-
-                const media = path.join(app.sitesDir, site, 'input', 'media', 'posts', String(postId));
-                const rel = path.relative(media, saved).split(path.sep).join('/');
-                const thumbUrl = Array.isArray(result.thumbnailPath) ? result.thumbnailPath[0] : result.thumbnailPath;
-                const thumb = imageType === 'galleryImages' && thumbUrl ? path.posix.join(path.posix.dirname(rel), path.posix.basename(String(thumbUrl))) : '';
-                const size = Array.isArray(result.baseImage.size) ? result.baseImage.size.join('x') : '';
-
-                return { filename: rel, thumb, size, thumbSize: result.thumbnailDimensions || null };
-            } finally {
-                fs.rmSync(tmpDir, { recursive: true, force: true });
-            }
-        }
+        const { uploadImage: upload } = require('../../lib/upload-image');
+        const uploadImage = (site, postId, buffer, name, imageType) => upload(app, site, postId, buffer, name, imageType);
 
         const cacheDir = path.join(app.appDir, 'config', 'publii-plus-wp-import', 'cache');
 
