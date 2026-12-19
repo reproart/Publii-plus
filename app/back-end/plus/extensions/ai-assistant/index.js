@@ -197,6 +197,8 @@ module.exports = {
         const themes = themeEditor.createService({ getSitesDir: () => ctx.appInstance && ctx.appInstance.sitesDir });
         const data = createPubliiData({ app: ctx.appInstance });
         const webTools = require('./agent/web');
+        const { createSiteTools } = require('./agent/site-tools');
+        const siteTools = createSiteTools({ app: ctx.appInstance, data });
         const { uploadImage: uploadImageTo } = require('../../lib/upload-image');
         const app = ctx.appInstance;
         let loader = null;
@@ -241,6 +243,7 @@ module.exports = {
                 site,
                 data,
                 web,
+                siteTools,
                 uploadImage: (s, postId, buffer, name, type) => uploadImageTo(app, s, postId, buffer, name, type),
                 inbox,
                 siteCheck,

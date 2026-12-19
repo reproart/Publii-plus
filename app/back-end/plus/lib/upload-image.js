@@ -1,6 +1,7 @@
 /**
  * Publii's own image upload (copy + responsive versions + gallery thumbnail) for extensions, from a buffer.
  * → { filename, thumb, size, thumbSize }: paths relative to the post's media folder (e.g. "gallery/x.jpg").
+ * postId 'website' (imageType 'optionImages'): the website's folder input/media/website (theme option images).
  */
 const fs = require('fs');
 const os = require('os');
@@ -19,7 +20,9 @@ async function uploadImage (app, site, postId, buffer, name, imageType) {
 
         if (!saved) throw new Error(`image "${name}" could not be processed`);
 
-        const media = path.join(app.sitesDir, site, 'input', 'media', 'posts', String(postId));
+        const media = postId === 'website'
+            ? path.join(app.sitesDir, site, 'input', 'media', 'website')
+            : path.join(app.sitesDir, site, 'input', 'media', 'posts', String(postId));
         const rel = path.relative(media, saved).split(path.sep).join('/');
         const thumbUrl = Array.isArray(result.thumbnailPath) ? result.thumbnailPath[0] : result.thumbnailPath;
         const thumb = imageType === 'galleryImages' && thumbUrl ? path.posix.join(path.posix.dirname(rel), path.posix.basename(String(thumbUrl))) : '';

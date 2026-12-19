@@ -51,7 +51,11 @@ targeted post updates on Publii's models in `publii-data.js`; tool calling = `ch
 Web tools: `agent/web.js` (checkUrl with DNS/private-address checks, hidden Electron window in session `plus-agent-web`,
 `extractInPage` runs in the page, `downloadImage`, `sanitizeSvg`), `agent/post-images.js` (gallery markup); tools `fetch_page`,
 `list_post_images`, `set_post_images`. Read tools may return `_images` (data URLs) – the loop sends them as a user message
-before the next model call. Shared Publii image upload: `app/back-end/plus/lib/upload-image.js`.
+before the next model call. Shared Publii image upload: `app/back-end/plus/lib/upload-image.js` (postId 'website' → media/website).
+Site tools: `agent/site-tools.js` (menus, theme settings, pages hierarchy, site settings whitelist, `_redirects` block; each plan
+returns apply/undo); tools `get_menus`/`set_menu`, `get_theme_settings`/`set_theme_settings`, `list_pages`/`read_page`/`create_page`/
+`update_page`, `get_site_settings`/`set_site_settings`, `set_redirects`. A write's `apply()` may return `refresh: 'site'` – the chat
+then reloads the website into the store (`app-site-reload`).
 
 Content inbox: `app/back-end/plus/extensions/content-inbox/` (front-matter.js YAML subset, sources.js GitHub trees/blobs +
 local folder, importer.js file↔post mapping/conflicts/images via Publii's uploader, publisher.js render+sync with Publii's

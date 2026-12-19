@@ -599,6 +599,339 @@ const TOOLS = [
             };
         }
     },
+    // ---------------------------------------------------------------- menus
+    {
+        name: 'get_menus',
+        kind: 'read',
+        description: 'Menus of the website (items as a tree with type, link and the linked post/page/tag title) and the menu positions of the theme.',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+        run: (args, ctx) => ctx.siteTools.readMenus(ctx.site)
+    },
+    {
+        name: 'set_menu',
+        kind: 'write',
+        description: 'Replace all items of a menu (by name; a new name creates the menu) and optionally assign it to a theme position. ' +
+            'Item types: page/post/tag (link = id from list_pages/list_posts/list_tags), frontpage, blogpage, tags, internal (link = path), ' +
+            'external (link = https://…), separator; items can have sub-items. remove=true deletes the menu.',
+        parameters: {
+            type: 'object',
+            properties: {
+                menu: { type: 'string', description: 'Menu name' },
+                position: { type: 'string', description: 'Theme menu position (from get_menus), "" = not assigned' },
+                remove: { type: 'boolean' },
+                items: {
+                    type: 'array',
+                    items: {
+                        type: 'object',
+                        properties: {
+                            label: { type: 'string' },
+                            type: { type: 'string', enum: ['post', 'page', 'tag', 'tags', 'author', 'frontpage', 'blogpage', 'internal', 'external', 'separator'] },
+                            link: { type: ['string', 'integer'] },
+                            target: { type: 'string', enum: ['_self', '_blank'] },
+                            hidden: { type: 'boolean' },
+                            items: { type: 'array', items: { type: 'object' } }
+                        },
+                        required: ['label', 'type']
+                    }
+                }
+            },
+            required: ['menu'],
+            additionalProperties: false
+        },
+        plan (args, ctx) {
+            const before = ctx.siteTools.readMenus(ctx.site);
+            const plan = ctx.siteTools.planMenu(ctx.site, { menu: requireString(args.menu, 'menu', { max: 100 }), position: args.position, items: args.items || [], remove: !!args.remove });
+            const old = before.menus.find(m => m.name === plan.name);
+            const tree = (items, depth = 0) => (items || []).flatMap(i => [`${'↳ '.repeat(depth)}${i.label} (${i.type}${i.type === 'external' || i.type === 'internal' ? ': ' + i.link : ['post', 'page', 'tag'].includes(i.type) ? ' ' + i.link : ''})`, ...tree(i.items, depth + 1)]);
+            const next = plan.next.find(m => m.name === plan.name);
+
+            return {
+                title: args.remove ? `Delete menu "${plan.name}"` : `${plan.created ? 'Create' : 'Change'} menu "${plan.name}"`,
+                details: args.remove ? [`${old.items.length} items removed`] : [`Position: ${(old && old.position) || '–'} → ${next.position || '–'}`, ...tree(next.items)],
+                diff: old && !args.remove ? ctx.createDiff(tree(old.items).join('\n') + '\n', tree(next.items).join('\n') + '\n', 'menu.txt') : '',
+                apply () {
+                    plan.apply();
+                    return { result: { ok: true, menu: plan.name }, refresh: 'site', undo: plan.undo };
+                }
+            };
+        }
+    },
+    // ---------------------------------------------------------------- theme settings
+    {
+        name: 'get_theme_settings',
+        kind: 'read',
+        description: 'Theme settings (Theme screen). Without arguments: the groups and the number of options. With group and/or search: ' +
+            'the options (name, label, type, current value, default, allowed values).',
+        parameters: {
+            type: 'object',
+            properties: { group: { type: 'string' }, search: { type: 'string', description: 'Words in the name, label or group' } },
+            additionalProperties: false
+        },
+        run: (args, ctx) => {
+            const { theme, options } = ctx.siteTools.themeOptions(ctx.site);
+            const group = String(args.group || '').toLowerCase();
+            const words = String(args.search || '').toLowerCase().split(/\s+/).filter(Boolean);
+
+            if (!group && !words.length) {
+                const groups = {};
+                for (const o of options) groups[o.group] = (groups[o.group] || 0) + 1;
+                return { theme, groups: Object.entries(groups).map(([name, count]) => ({ name, options: count })), hint: 'Call again with group or search to see the options.' };
+            }
+
+            const found = options.filter(o => (!group || o.group.toLowerCase().includes(group)) &&
+                words.every(w => [o.name, o.label, o.group].join(' ').toLowerCase().includes(w)));
+
+            return { theme, options: found.slice(0, 120), more: Math.max(0, found.length - 120) };
+        }
+    },
+    {
+        name: 'set_theme_settings',
+        kind: 'write',
+        description: 'Change theme settings: values = { option name: value } (names from get_theme_settings). Checkboxes true/false, ' +
+            'selects one of the allowed values. Image options (upload) take an image address from the web (downloaded into the website, ' +
+            'e.g. the hero photo of the old site) or a file name already uploaded; "" clears.',
+        parameters: {
+            type: 'object',
+            properties: { values: { type: 'object', additionalProperties: true } },
+            required: ['values'],
+            additionalProperties: false
+        },
+        async plan (args, ctx) {
+            for (const v of Object.values(args.values || {})) {
+                if (typeof v === 'string' && /^https?:\/\//i.test(v) && ctx.web) await ctx.web.checkUrl(v);
+            }
+
+            const plan = await ctx.siteTools.planTheme(ctx.site, args.values, {
+                fetchImage: ctx.web && ctx.uploadImage ? async url => {
+                    const img = await ctx.web.download(url);
+                    return ctx.uploadImage(ctx.site, 'website', img.buffer, img.name, 'optionImages');
+                } : null
+            });
+            const show = v => (typeof v === 'string' ? `"${v.length > 80 ? v.slice(0, 80) + '…' : v}"` : JSON.stringify(v));
+
+            return {
+                title: `Change ${plan.changes.length} theme setting(s) of "${plan.theme}"`,
+                details: plan.changes.map(c => `${c.option.group} → ${c.option.label} (${c.option.name}): ${show(c.option.value)} → ${c.download ? c.download + ' (download)' : show(c.value)}`),
+                diff: '',
+                async apply () {
+                    await plan.apply();
+                    return { result: { ok: true, changed: plan.changes.map(c => c.option.name) }, refresh: 'site', undo: plan.undo };
+                }
+            };
+        }
+    },
+    // ---------------------------------------------------------------- pages
+    {
+        name: 'list_pages',
+        kind: 'read',
+        description: 'Pages of the website (id, title, slug, status, template, parent page) and the page templates of the theme.',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+        run: (args, ctx) => ctx.siteTools.listPages(ctx.site)
+    },
+    {
+        name: 'read_page',
+        kind: 'read',
+        description: 'A page with its content, template, SEO fields and editor.',
+        parameters: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'], additionalProperties: false },
+        run: (args, ctx) => {
+            const page = ctx.data.readPage(ctx.site, args.id);
+            return { ...page, parent: ctx.siteTools.parentsMap(ctx.site).get(page.id) || null, text: clip(page.text) };
+        }
+    },
+    {
+        name: 'create_page',
+        kind: 'write',
+        description: 'Create a page (markdown editor). template from list_pages (e.g. a listing template), parent_id puts it under another page. ' +
+            'Published only when status=published is given.',
+        parameters: {
+            type: 'object',
+            properties: {
+                title: { type: 'string' },
+                content_markdown: { type: 'string' },
+                slug: { type: 'string' },
+                template: { type: 'string' },
+                parent_id: { type: 'integer' },
+                status: { type: 'string', enum: ['draft', 'published'] },
+                meta_title: { type: 'string' },
+                meta_description: { type: 'string' }
+            },
+            required: ['title'],
+            additionalProperties: false
+        },
+        plan (args, ctx) {
+            const title = requireString(args.title, 'title', { max: 300 });
+            const template = ctx.siteTools.checkTemplate(ctx.site, args.template || '');
+            const parent = ctx.siteTools.checkParent(ctx.site, args.parent_id);
+            const text = typeof args.content_markdown === 'string' ? args.content_markdown : '';
+            const status = args.status === 'published' ? 'published' : 'draft';
+
+            return {
+                title: `Create page "${title}"`,
+                details: [`Status: ${status}`, `Template: ${template || 'default'}`, `Parent: ${parent || 'top level'}`, ...(args.slug ? [`Slug: ${args.slug}`] : [])],
+                diff: text ? ctx.createDiff('', text, 'page.md') : '',
+                apply () {
+                    const hierarchyBefore = JSON.stringify(ctx.siteTools.hierarchy(ctx.site));
+                    const { id } = ctx.data.createPage(ctx.site, { title, text, slug: args.slug || '', status, template, metaTitle: args.meta_title || '', metaDescription: args.meta_description || '' });
+
+                    ctx.siteTools.setParent(ctx.site, id, parent);
+                    return {
+                        result: { ok: true, id },
+                        refresh: 'site',
+                        undo: () => {
+                            ctx.data.deletePage(ctx.site, id);
+                            ctx.siteTools.writeHierarchy(ctx.site, JSON.parse(hierarchyBefore));
+                        }
+                    };
+                }
+            };
+        }
+    },
+    {
+        name: 'update_page',
+        kind: 'write',
+        description: 'Change fields of a page: title, content (markdown, replaces the whole content), slug, template, parent_id (0 = top level), ' +
+            'status, SEO fields. Read the page first.',
+        parameters: {
+            type: 'object',
+            properties: {
+                id: { type: 'integer' },
+                title: { type: 'string' },
+                content_markdown: { type: 'string' },
+                slug: { type: 'string' },
+                template: { type: 'string' },
+                parent_id: { type: 'integer' },
+                status: { type: 'string', enum: ['draft', 'published'] },
+                meta_title: { type: 'string' },
+                meta_description: { type: 'string' }
+            },
+            required: ['id'],
+            additionalProperties: false
+        },
+        plan (args, ctx) {
+            const before = ctx.data.readPage(ctx.site, args.id);
+            const fields = {};
+            const details = [];
+            let diff = '';
+
+            if (typeof args.title === 'string' && args.title.trim() && args.title.trim() !== before.title) { fields.title = args.title.trim().slice(0, 300); details.push(`Title: "${before.title}" → "${fields.title}"`); }
+            if (typeof args.slug === 'string' && args.slug.trim() && args.slug.trim() !== before.slug) { fields.slug = args.slug.trim(); details.push(`Slug: ${before.slug} → ${fields.slug}`); }
+            if (typeof args.template === 'string' && args.template !== before.template) { fields.template = ctx.siteTools.checkTemplate(ctx.site, args.template); details.push(`Template: ${before.template || 'default'} → ${fields.template || 'default'}`); }
+            if (typeof args.status === 'string' && args.status !== before.status) { fields.status = args.status; details.push(`Status: ${before.status} → ${args.status}`); }
+            if (typeof args.meta_title === 'string' && args.meta_title !== before.metaTitle) { fields.metaTitle = args.meta_title; details.push(`SEO title: "${before.metaTitle}" → "${args.meta_title}"`); }
+            if (typeof args.meta_description === 'string' && args.meta_description !== before.metaDescription) { fields.metaDescription = args.meta_description; details.push('Meta description changed'); }
+            if (typeof args.content_markdown === 'string') {
+                const text = contentFor(before.editor, args.content_markdown, ctx);
+                if (text !== before.text) { fields.text = text; diff = ctx.createDiff(before.text, text, before.editor === 'markdown' ? 'page.md' : 'page.html'); details.push('Content: replaced'); }
+            }
+
+            const parents = ctx.siteTools.parentsMap(ctx.site);
+            const oldParent = parents.has(before.id) ? parents.get(before.id) : null;
+            let newParent;
+
+            if (args.parent_id !== undefined) {
+                newParent = ctx.siteTools.checkParent(ctx.site, args.parent_id, before.id);
+                if (newParent !== oldParent) details.push(`Parent: ${oldParent || 'top level'} → ${newParent || 'top level'}`);
+                else newParent = undefined;
+            }
+
+            if (!Object.keys(fields).length && newParent === undefined) throw new Error('Nothing to change: the given values are the same as in the page.');
+
+            return {
+                title: `Update page "${before.title}" (id ${before.id})`,
+                details,
+                diff,
+                apply () {
+                    const row = ctx.data.pageRow(ctx.site, before.id);
+                    const hierarchyBefore = ctx.siteTools.hierarchy(ctx.site);
+
+                    if (Object.keys(fields).length) ctx.data.updatePage(ctx.site, before.id, fields);
+                    if (newParent !== undefined) ctx.siteTools.setParent(ctx.site, before.id, newParent);
+
+                    return {
+                        result: { ok: true, id: before.id, changed: [...Object.keys(fields), ...(newParent !== undefined ? ['parent'] : [])] },
+                        refresh: 'site',
+                        undo: () => {
+                            ctx.data.restorePage(ctx.site, before.id, row);
+                            ctx.siteTools.writeHierarchy(ctx.site, hierarchyBefore);
+                        }
+                    };
+                }
+            };
+        }
+    },
+    // ---------------------------------------------------------------- site settings
+    {
+        name: 'get_site_settings',
+        kind: 'read',
+        description: 'Website settings the agent can change: display name (used in titles), description, domain, SEO title/description ' +
+            'templates for each kind of page, front page, and the redirects (_redirects file).',
+        parameters: { type: 'object', properties: {}, additionalProperties: false },
+        run: (args, ctx) => ctx.siteTools.readSiteSettings(ctx.site)
+    },
+    {
+        name: 'set_site_settings',
+        kind: 'write',
+        description: 'Change website settings: display_name, description, domain (https://…), and seo = { field: value } with fields from ' +
+            'get_site_settings (e.g. homepageMetaTitle, pageMetaTitle "%pagetitle - %sitename", usePageAsFrontpage + pageAsFrontpage).',
+        parameters: {
+            type: 'object',
+            properties: {
+                display_name: { type: 'string' },
+                description: { type: 'string' },
+                domain: { type: 'string' },
+                seo: { type: 'object', additionalProperties: true }
+            },
+            additionalProperties: false
+        },
+        plan (args, ctx) {
+            const fields = {};
+
+            if (typeof args.display_name === 'string') fields.displayName = args.display_name;
+            if (typeof args.description === 'string') fields.description = args.description;
+            if (typeof args.domain === 'string') fields.domain = args.domain;
+
+            const plan = ctx.siteTools.planSiteSettings(ctx.site, { fields, seo: args.seo || {} });
+
+            return {
+                title: `Change ${plan.changed.length} website setting(s)`,
+                details: plan.changed.map(c => `${c.key}: ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`),
+                diff: '',
+                apply () {
+                    plan.apply();
+                    return { result: { ok: true, changed: plan.changed.map(c => c.key) }, refresh: 'site', undo: plan.undo };
+                }
+            };
+        }
+    },
+    {
+        name: 'set_redirects',
+        kind: 'write',
+        description: 'Redirects for Netlify / Cloudflare Pages (_redirects in the website root): rules [{ from: "/old/path/", to: "/new/" or https://…, status: 301 }]. ' +
+            'Replaces the block of rules set by the agent; other lines of the file (e.g. from the WordPress import) stay. An empty list removes the block.',
+        parameters: {
+            type: 'object',
+            properties: {
+                rules: { type: 'array', items: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' }, status: { type: ['string', 'integer'] } }, required: ['from', 'to'] }, maxItems: 2000 }
+            },
+            required: ['rules'],
+            additionalProperties: false
+        },
+        plan (args, ctx) {
+            const before = ctx.siteTools.readRedirects(ctx.site).map(r => `${r.from}  ${r.to}  ${r.status}`).join('\n');
+            const plan = ctx.siteTools.planRedirects(ctx.site, args.rules);
+            const after = plan.text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')).join('\n');
+
+            return {
+                title: `Set ${plan.lines.length} redirect(s)`,
+                details: plan.lines.slice(0, 30).concat(plan.lines.length > 30 ? [`… and ${plan.lines.length - 30} more`] : []),
+                diff: ctx.createDiff(before ? before + '\n' : '', after ? after + '\n' : '', '_redirects'),
+                apply () {
+                    plan.apply();
+                    return { result: { ok: true, rules: plan.lines.length }, undo: plan.undo };
+                }
+            };
+        }
+    },
     {
         name: 'publish_site',
         kind: 'write',

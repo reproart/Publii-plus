@@ -489,6 +489,20 @@ export default {
             this.$nextTick(() => this.run(() => this.call('agent:resolve', this.sessionId, decisions)));
         },
         async refresh (items) {
+            // menus, theme settings, pages, website settings: reload the whole website into the store,
+            // so Publii's screens do not save their stale copies over the agent's changes
+            if (items.some(i => i.kind === 'site') && window.mainProcessAPI) {
+                const site = this.site;
+
+                window.mainProcessAPI.send('app-site-reload', { siteName: site });
+                window.mainProcessAPI.receiveOnce('app-site-reloaded', result => {
+                    if (!result || !result.data || this.site !== site) return;
+                    this.$store.commit('setSiteConfig', result);
+                    this.$store.commit('switchSite', result.data);
+                });
+                return;
+            }
+
             if (items.some(i => i.kind === 'posts')) {
                 try {
                     const data = await this.call('agent:store-data', this.site);

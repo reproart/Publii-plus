@@ -27,6 +27,7 @@ function createPubliiData ({ app, modules = {} }) {
     const backEnd = path.join(__dirname, '..', '..', '..', '..');
     const load = name => modules[name] || require(path.join(backEnd, name));
     const Post = () => load('post.js');
+    const Page = () => load('page.js');
     const Posts = () => load('posts.js');
     const Tags = () => load('tags.js');
     const Authors = () => load('authors.js');
@@ -132,6 +133,129 @@ function createPubliiData ({ app, modules = {} }) {
                 created: r.created_at,
                 modified: r.modified_at
             };
+        },
+
+        /** A page (post with "is-page"): like readPost, plus template */
+        readPage (site, id) {
+            const r = db(site).prepare("SELECT * FROM posts WHERE id = @id AND status LIKE '%is-page%'").get({ id: Number(id) });
+
+            if (!r) throw new Error(`Page ${id} does not exist.`);
+
+            const c = core(site, r.id);
+            const s = splitStatus(r.status);
+
+            return {
+                id: r.id,
+                title: r.title,
+                slug: r.slug,
+                status: s.status,
+                flags: s.flags.filter(f => f !== 'is-page'),
+                editor: EDITORS.includes(c.editor) ? c.editor : 'tinymce',
+                template: r.template || '',
+                metaTitle: c.metaTitle || '',
+                metaDescription: c.metaDesc || '',
+                text: r.text || '',
+                created: r.created_at,
+                modified: r.modified_at
+            };
+        },
+
+        /** New page through Publii's Page model (the caller adds it to pages.config.json) */
+        createPage (site, { title, text, editor = 'markdown', slug = '', status = 'draft', template = '', metaTitle = '', metaDescription = '' }) {
+            const author = db(site).prepare('SELECT id FROM authors ORDER BY id LIMIT 1').get();
+            const now = Date.now();
+            const base = createSlug()(slug || title);
+            let candidate = base;
+
+            for (let n = 2; db(site).prepare('SELECT id FROM posts WHERE slug = @slug').get({ slug: candidate }); n++) candidate = `${base}-${n}`;
+
+            const PageModel = Page();
+            const page = new PageModel(app, {
+                site,
+                id: 0,
+                title,
+                slug: candidate,
+                author: author ? author.id : 1,
+                status: (status === 'published' ? 'published' : 'draft') + ',is-page',
+                creationDate: now,
+                modificationDate: now,
+                template: template || '',
+                text,
+                featuredImage: '',
+                featuredImageFilename: '',
+                featuredImageData: { alt: '', caption: '', credits: '' },
+                additionalData: { metaRobots: 'index, follow', canonicalUrl: '', metaTitle, metaDesc: metaDescription, editor },
+                pageViewSettings: {}
+            });
+            const result = page.save();
+
+            return { id: result.pageID };
+        },
+
+        /** Change only the given fields of a page: title, slug, text, status, template, metaTitle, metaDescription */
+        updatePage (site, id, fields) {
+            const handle = db(site);
+            const r = handle.prepare("SELECT * FROM posts WHERE id = @id AND status LIKE '%is-page%'").get({ id: Number(id) });
+
+            if (!r) throw new Error(`Page ${id} does not exist.`);
+
+            const set = {};
+
+            if (typeof fields.title === 'string') set.title = fields.title;
+            if (typeof fields.text === 'string') set.text = fields.text;
+            if (typeof fields.template === 'string') set.template = fields.template;
+            if (typeof fields.slug === 'string' && fields.slug) {
+                const base = createSlug()(fields.slug);
+                let candidate = base;
+
+                for (let n = 2; handle.prepare('SELECT id FROM posts WHERE slug = @slug AND id != @id').get({ slug: candidate, id: r.id }); n++) candidate = `${base}-${n}`;
+                set.slug = candidate;
+            }
+            if (typeof fields.status === 'string') {
+                const s = splitStatus(r.status);
+                set.status = [fields.status === 'published' ? 'published' : 'draft', ...s.flags.filter(f => f !== 'is-page'), 'is-page'].join(',');
+            }
+
+            const columns = Object.keys(set);
+
+            handle.prepare(`UPDATE posts SET ${[...columns.map(c => `${c} = @${c}`), 'modified_at = @modified'].join(', ')} WHERE id = @id`)
+                .run({ ...set, modified: Date.now(), id: r.id });
+
+            if (typeof fields.metaTitle === 'string' || typeof fields.metaDescription === 'string') {
+                const c = core(site, r.id);
+
+                if (typeof fields.metaTitle === 'string') c.metaTitle = fields.metaTitle;
+                if (typeof fields.metaDescription === 'string') c.metaDesc = fields.metaDescription;
+
+                handle.prepare("DELETE FROM posts_additional_data WHERE post_id = @id AND key = '_core'").run({ id: r.id });
+                handle.prepare("INSERT INTO posts_additional_data VALUES(null, @id, '_core', @value)").run({ id: r.id, value: JSON.stringify(c) });
+            }
+
+            return { id: r.id };
+        },
+
+        /** Raw row values of a page for undo */
+        pageRow (site, id) {
+            const r = db(site).prepare('SELECT title, slug, text, status, template FROM posts WHERE id = @id').get({ id: Number(id) });
+            const c = core(site, Number(id));
+            return r ? { ...r, metaTitle: c.metaTitle || '', metaDesc: c.metaDesc || '' } : null;
+        },
+
+        restorePage (site, id, row) {
+            const handle = db(site);
+            handle.prepare('UPDATE posts SET title = @title, slug = @slug, text = @text, status = @status, template = @template, modified_at = @modified WHERE id = @id')
+                .run({ title: row.title, slug: row.slug, text: row.text, status: row.status, template: row.template || '', modified: Date.now(), id: Number(id) });
+
+            const c = core(site, Number(id));
+            c.metaTitle = row.metaTitle;
+            c.metaDesc = row.metaDesc;
+            handle.prepare("DELETE FROM posts_additional_data WHERE post_id = @id AND key = '_core'").run({ id: Number(id) });
+            handle.prepare("INSERT INTO posts_additional_data VALUES(null, @id, '_core', @value)").run({ id: Number(id), value: JSON.stringify(c) });
+        },
+
+        deletePage (site, id) {
+            const PageModel = Page();
+            return new PageModel(app, { site, id: Number(id) }).delete();
         },
 
         listTags (site) {
