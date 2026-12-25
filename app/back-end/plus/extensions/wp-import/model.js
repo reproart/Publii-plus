@@ -69,6 +69,35 @@ function metaText (value) {
     return String(v);
 }
 
+/** Text as a dictionary key: entities, typographic dashes, quotes and spaces do not matter */
+function phraseKey (text) {
+    return String(text || '')
+        .replace(/&nbsp;|&#160;/gi, ' ').replace(/&(?:ndash|mdash|#8211|#8212);/gi, '-').replace(/&(?:laquo|raquo|ldquo|rdquo|quot|#822[01]|#34);/gi, '"')
+        .replace(/&(?:lsquo|rsquo|#821[67]|#0?39);/gi, "'").replace(/&hellip;|&#8230;/gi, '...').replace(/&amp;|&#0?38;/gi, '&')
+        .replace(/[\u2010-\u2015\u2212]/g, '-').replace(/[«»“”„]/g, '"').replace(/[‘’]/g, "'").replace(/…/g, '...')
+        .replace(/[\u200b\u00ad]/g, '').replace(/[\s\u00a0]+/g, ' ').trim();
+}
+
+/**
+ * TranslatePress translations: { en: Map(phrase key → translation) } (reviewed by a person wins over automatic).
+ * Tables are named trp_dictionary_<default locale>_<locale>, e.g. trp_dictionary_ru_ru_en_us.
+ */
+function readDictionaries (dictionaries, defaultLocale) {
+    const out = {};
+    const start = 'trp_dictionary_' + String(defaultLocale).toLowerCase() + '_';
+
+    for (const [table, rows] of Object.entries(dictionaries || {})) {
+        if (!table.startsWith(start) || !rows.length) continue;
+
+        const lang = table.slice(start.length).split('_')[0];
+        const map = out[lang] = out[lang] || new Map();
+
+        for (const r of [...rows].sort((a, b) => a.status - b.status)) if (phraseKey(r.original)) map.set(phraseKey(r.original), r.translated);
+    }
+
+    return out;
+}
+
 function createModel (dump) {
     const { tables, options } = dump;
     const meta = new Map();
@@ -103,11 +132,21 @@ function createModel (dump) {
     const siteUrl = String(options.home || options.siteurl || '').replace(/\/+$/, '');
     const uploadsUrl = (options.siteurl ? String(options.siteurl).replace(/\/+$/, '') : siteUrl) + '/wp-content/uploads/';
 
+    const language = () => {
+        const trp = unserialize(options.trp_settings);
+
+        if (trp && trp['default-language']) return String(trp['default-language']);
+        return String(options.WPLANG || 'en_US') || 'en_US';
+    };
+    const dictionaries = readDictionaries(dump.dictionaries, language());
+
     return {
         options,
         siteUrl,
         uploadsUrl,
         posts,
+        /** { en: Map } – translations of the texts by TranslatePress, look up with phraseKey() */
+        dictionaries,
         meta: id => meta.get(id) || {},
         oldSlugs: id => [...new Set(oldSlugs.get(id) || [])],
         terms: (id, tax) => (termsOf.get(id) || []).filter(t => !tax || t.taxonomy === tax),
@@ -130,12 +169,7 @@ function createModel (dump) {
             };
         },
 
-        language () {
-            const trp = unserialize(options.trp_settings);
-
-            if (trp && trp['default-language']) return String(trp['default-language']);
-            return String(options.WPLANG || 'en_US') || 'en_US';
-        },
+        language,
 
         plugins () {
             const list = unserialize(options.active_plugins);
@@ -191,6 +225,29 @@ function metaLanguages (model, items) {
                 }
             };
         });
+}
+
+const plainText = html => String(html || '').replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, ' ').replace(/\[[^\]]*\]/g, ' ').replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+
+// shop, account, legal notices, contacts, "about": pages that belong to the old site itself, not articles
+const SERVICE_PAGE = /cart|checkout|my-account|(^|-)shop(-|$)|cookie|privacy|terms|contact|kontakt|about|profil|sitemap|корзин|оформлен|конфиденц|политик|контакт|профиль|о нас|о компании/i;
+const SERVICE_CONTENT = /\[(woocommerce_|products?\b|et_pb_(shop|contact_form|wc_|blog|portfolio|fullwidth_slider|slider)|wpforms|contact-form)/i;
+const MIN_ARTICLE = 1500;
+
+/** Pages with a guess which of them are articles (the user picks in the import window) */
+function pageList (model) {
+    return published(model, 'page').map(p => {
+        const chars = plainText(p.post_content).length;
+        const front = [model.options.page_on_front, model.options.page_for_posts].some(id => Number(id) === Number(p.ID));
+
+        return {
+            id: p.ID,
+            title: p.post_title || p.post_name,
+            slug: decodeURIComponent(p.post_name || ''),
+            chars,
+            article: !front && chars >= MIN_ARTICLE && !SERVICE_PAGE.test(decodeURIComponent(p.post_name || '')) && !SERVICE_PAGE.test(p.post_title) && !SERVICE_CONTENT.test(p.post_content)
+        };
+    }).sort((a, b) => b.article - a.article);
 }
 
 /** What the site holds: post types with counts, their meta keys and taxonomies, languages. */
@@ -251,10 +308,13 @@ function scan (model) {
                 product_tag: (unserialize(model.options.woocommerce_permalinks) || {}).tag_base || 'product-tag'
             },
             productBase: (unserialize(model.options.woocommerce_permalinks) || {}).product_base || '/product',
-            currency: model.options.woocommerce_currency || ''
+            currency: model.options.woocommerce_currency || '',
+            /** languages translated with TranslatePress: { en: number of phrases } */
+            dictionaries: Object.fromEntries(Object.entries(model.dictionaries).map(([l, m]) => [l, m.size]))
         },
+        pages: pageList(model),
         types: list
     };
 }
 
-module.exports = { createModel, scan, published, unserialize, metaText, metaLanguages };
+module.exports = { phraseKey, readDictionaries, createModel, scan, published, unserialize, metaText, metaLanguages };

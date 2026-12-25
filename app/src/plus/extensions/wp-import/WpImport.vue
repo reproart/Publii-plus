@@ -99,6 +99,18 @@
                             <p
                                 v-if="fieldsText(t)"
                                 class="plus-wp-muted plus-wp-indent">{{ fieldsText(t) }}</p>
+                            <div
+                                v-if="t.pages"
+                                class="plus-wp-indent">
+                                <p class="plus-wp-muted">Picked pages become posts with the tag below, at the same address. The page builder's header is taken as title and cover. Shop, contact and similar pages are better made in Publii.</p>
+                                <label
+                                    v-for="p in t.pages"
+                                    :key="p.id"
+                                    class="plus-wp-check plus-wp-page"><input
+                                        v-model="t.only"
+                                        :value="p.id"
+                                        type="checkbox"> {{ p.title }} <span class="plus-wp-muted">/{{ p.slug }}/ · {{ p.chars }} characters</span></label>
+                            </div>
                             <label
                                 v-if="t.fields && t.fields.propertyRef === 'title'"
                                 class="plus-wp-check plus-wp-indent"><input
@@ -191,7 +203,9 @@
                     <p>Choose the database dump of the WordPress site. The import:</p>
                     <ul>
                         <li>creates a Publii post for every published post and product, in every language website (same slug);</li>
+                        <li>takes translations from a bilingual plugin's fields or from TranslatePress;</li>
                         <li>takes the price, reference code and status of properties into the post options of NordicWall;</li>
+                        <li>turns the pages you pick (articles) into posts;</li>
                         <li>uploads the featured image and the product gallery through Publii (responsive images, thumbnails);</li>
                         <li>turns Google Maps embeds into the [map] shortcode of the Maps plugin;</li>
                         <li>writes redirects of the old addresses, and marks imported translations as up to date in Translations.</li>
@@ -224,7 +238,7 @@
                     </table>
                     <p
                         v-if="info.notImported && info.notImported.length"
-                        class="plus-wp-warning">Not imported: {{ info.notImported.map(t => t.count + ' × ' + t.label).join(', ') }}. Check whether they hold texts you need (articles are often pages) and create them in Publii.</p>
+                        class="plus-wp-warning">Not imported: {{ info.notImported.map(t => t.count + ' × ' + t.label).join(', ') }}. Check whether they hold texts you need and create them in Publii.</p>
                     <p class="plus-wp-muted">Saving the settings updates the preview.</p>
                     <ul class="plus-wp-sample">
                         <li
@@ -501,6 +515,11 @@ export default {
 .plus-wp-muted {
     color: var(--color-text-muted);
     font-size: var(--font-size-ui-sm);
+}
+
+.plus-wp-page {
+    display: block;
+    margin-bottom: var(--space-1);
 }
 
 .plus-wp-warning {

@@ -15,6 +15,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { splitStatus } = require('../ai-assistant/agent/publii-data');
+const { rememberPost } = require('./translate');
 const { remapLinks, linkedFiles } = require('./links');
 
 const MANAGED_FLAGS = ['featured', 'hidden', 'excluded_homepage'];
@@ -448,6 +449,30 @@ function createEngine ({ app, data, openDb, now = () => Date.now() }) {
     }
 
     /**
+     * Memory for translations that were not made by this version (imported from WordPress, made before the memory
+     * existed): read from both websites while they still match.
+     */
+    function learn ({ src, target, state }) {
+        return withSite(target, db => {
+            const translated = new Map(readPosts(db).map(p => [p.id, p]));
+            let learned = 0;
+
+            for (const post of src.posts) {
+                const entry = entryOf(state, post.id, target);
+                const t = entry && translated.get(entry.targetId);
+
+                if (!entry || entry.memory || entry.manual || !t || t.trashed || t.editor !== post.editor) continue;
+                if (entry.hash !== contentHash(post) || t.modified > (entry.targetModified || 0) + EDIT_TOLERANCE) continue;
+
+                entry.memory = rememberPost(post, { ...t, featuredAlt: t.featured && t.featured.alt, featuredCaption: t.featured && t.featured.caption }, { foreign: true });
+                learned++;
+            }
+
+            return learned;
+        });
+    }
+
+    /**
      * Write a translation (create or update) – synchronous.
      * @returns entry stored in the state
      */
@@ -512,6 +537,7 @@ function createEngine ({ app, data, openDb, now = () => Date.now() }) {
                 targetId,
                 title: post.title,
                 hash: contentHash(post),
+                memory: rememberPost(post, translation),
                 meta,
                 targetModified: Number(actual.modified_at),
                 translatedAt: now(),
@@ -594,7 +620,7 @@ function createEngine ({ app, data, openDb, now = () => Date.now() }) {
         return fixed;
     }
 
-    return { withSite, source, plan, newTags, write, writeMetaOnly, unpublish, link, fixPendingLinks, entryOf, setEntry, readTarget };
+    return { withSite, source, plan, learn, newTags, write, writeMetaOnly, unpublish, link, fixPendingLinks, entryOf, setEntry, readTarget };
 }
 
 module.exports = { createEngine, contentHash, metaOf, readPosts, MANAGED_FLAGS, META_KEYS };

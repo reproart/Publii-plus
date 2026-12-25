@@ -133,6 +133,11 @@ function createService ({ appDir, engine, sites = () => ({}), makeGenerate, tran
 
             const src = engine.source(site);
             const byId = new Map(src.posts.map(p => [p.id, p]));
+
+            for (const t of targets) {
+                try { engine.learn({ src, target: t.site, state }); } catch (e) { /* only the memory – the translation works without it */ }
+            }
+
             const wanted = only ? new Set(only.map(o => o.sourceId + '>' + o.target)) : null;
             const items = engine.plan({ src, targets: targets.map(t => t.site), state, force: forceMap(only, force) })
                 .filter(i => i.action && (!wanted || wanted.has(i.sourceId + '>' + i.target)));
@@ -183,7 +188,11 @@ function createService ({ appDir, engine, sites = () => ({}), makeGenerate, tran
                 progress.pieces = '';
 
                 try {
-                    generators[item.target] = generators[item.target] || await makeGenerate(c.providerId, item.target, entry.usage);
+                    const generate = async (...args) => {
+                        generators[item.target] = generators[item.target] || await makeGenerate(c.providerId, item.target, entry.usage);
+                        return generators[item.target](...args);
+                    };
+                    const old = engine.entryOf(state, item.sourceId, item.target);
 
                     const translation = await translate({
                         post,
@@ -191,7 +200,9 @@ function createService ({ appDir, engine, sites = () => ({}), makeGenerate, tran
                         from: language(site),
                         to: language(item.target),
                         glossary: target.glossary,
-                        generate: generators[item.target],
+                        // "Overwrite" asks for a completely new translation
+                        memory: (!force && old && old.memory) || {},
+                        generate,
                         onProgress: p => { progress.pieces = `${p.done}/${p.total}`; }
                     });
 
@@ -346,23 +357,28 @@ function createService ({ appDir, engine, sites = () => ({}), makeGenerate, tran
             return run(site, { trigger: 'manual', only: [{ sourceId: Number(sourceId), target }], force: true, limit: 1 });
         },
         /**
-         * Existing translations made elsewhere (e.g. imported from WordPress): pairs [{ sourceId, targetId }] count as
-         * up to date now, and a later change of the source post is translated again.
+         * Existing translations made elsewhere (e.g. imported from WordPress): pairs [{ sourceId, targetId, fresh }] count
+         * as up to date now, and a later change of the source post is translated again (the changed parts).
+         * fresh: false – nothing was written this time: a pair that is already known stays as it is, so posts changed
+         * since then are still translated and translations corrected by hand stay protected.
          */
         adopt (site, target, pairs) {
             if (running.has(site)) throw new Error('Translations of this website are running – try again when they finish.');
 
             const state = loadState(site);
-            const posts = new Map(engine.source(site).posts.map(p => [p.id, p]));
+            const src = engine.source(site);
+            const posts = new Map(src.posts.map(p => [p.id, p]));
             const modified = engine.withSite(target, db => new Map(db.prepare("SELECT id, modified_at FROM posts WHERE status NOT LIKE '%is-page%'").all().map(r => [r.id, Number(r.modified_at)])));
             let adopted = 0;
 
-            for (const { sourceId, targetId } of pairs || []) {
+            for (const { sourceId, targetId, fresh = true } of pairs || []) {
                 const post = posts.get(Number(sourceId));
 
                 if (!post || !modified.has(Number(targetId))) continue;
 
                 const old = engine.entryOf(state, post.id, target);
+
+                if (!fresh && old && old.targetId === Number(targetId)) continue;
 
                 engine.setEntry(state, post.id, target, {
                     targetId: Number(targetId),
@@ -378,6 +394,8 @@ function createService ({ appDir, engine, sites = () => ({}), makeGenerate, tran
                 delete state.errors[post.id + '>' + target];
                 adopted++;
             }
+
+            engine.learn({ src, target, state });
 
             state.revision = (state.revision || 0) + 1;
             writeJson(stateFile(site), state);

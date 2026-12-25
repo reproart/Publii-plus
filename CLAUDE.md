@@ -77,11 +77,13 @@ batches + fields/tags request, links.js maps `#INTERNAL_LINK#` to the target sit
 engine.js plan/write into other sites' DBs – opened synchronously only for one write via `app.setDbForSite`/`closeDbForSite`,
 index.js service/scheduler/state in `config/publii-plus-translations/`) + `app/src/plus/extensions/translations/` (slot `site-tools`).
 Uses `require('../ai-assistant').getStore()` for providers. Same slug in every language; source DB is never written.
+Memory: `segments.js` `align()` pairs source and translated paragraphs, kept in the state entry (`memory`), so only changed parts
+are sent (`segment(text, editor, memory)`); `engine.learn()` fills it for adopted translations; Overwrite ignores it.
 
 WordPress import: `app/back-end/plus/extensions/wp-import/` (dump.js streams .sql/.sql.gz INSERTs of the content tables, model.js
 meta/terms/attachments + scan + PHP unserialize, convert.js presets/mapping → items per language (wpautop, ref from title, Google Maps →
 [map], gallery markup, _redirects), writer.js posts + images via Publii's uploader, index.js service/state/image cache, `adopt` into
-Translations) + `app/src/plus/extensions/wp-import/` (slot `site-tools`); agent tools `wp_import_scan` / `wp_import_run`.
+Translations – pairs carry `fresh`; pages picked by `only` via `articleFromPage()`; TranslatePress dictionaries via `translateHtml()`) + `app/src/plus/extensions/wp-import/` (slot `site-tools`); agent tools `wp_import_scan` / `wp_import_run`.
 
 Theme texts: `app/back-end/plus/extensions/theme-texts/` (flatten/unflatten of `<theme>.lang.json`, site override
 `input/languages/<theme>.lang.json` with only changed keys, theme `locales/<lang>.json` presets, AI translation of empty keys) +

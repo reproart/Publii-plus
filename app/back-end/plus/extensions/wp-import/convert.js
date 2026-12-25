@@ -11,11 +11,11 @@
  *     terms: { 'product_cat:apartments-flats-properties': { action: 'tag', slug: 'apartments', names: {…} } | { action: 'featured' } | { action: 'skip' } },
  *     fields: { price: '_price', propertyStatus: { meta: 'status', values: { 'Доступный': 'available' } }, propertyRef: 'title' },
  *     stripRefFromTitle: true, introFromExcerpt: true, gallery: '_product_image_gallery'
- *   }]
+ *   }, { type: 'page', only: [12, 34] }]          // pages: only the picked ones, they become posts (articles)
  * }
  */
 const automaticParagraphs = require('../../../modules/import/automatic-paragraphs.js');
-const { published, metaText, unserialize } = require('./model');
+const { published, metaText, unserialize, phraseKey } = require('./model');
 
 const GREEK = { Α: 'A', Β: 'B', Ε: 'E', Ζ: 'Z', Η: 'H', Ι: 'I', Κ: 'K', Μ: 'M', Ν: 'N', Ο: 'O', Ρ: 'P', Τ: 'T', Υ: 'Y', Χ: 'X' };
 const CYRILLIC = { А: 'A', В: 'B', Е: 'E', К: 'K', М: 'M', Н: 'H', О: 'O', Р: 'P', С: 'C', Т: 'T', Х: 'X' };
@@ -89,6 +89,84 @@ function convertText (raw, { intro = '' } = {}) {
     return { html, map: map ? { lat: round(map.lat), lng: round(map.lng) } : null, images };
 }
 
+/**
+ * A page made in a page builder (Divi) → what an article needs: { html, title, cover }.
+ * The page's own header (small heading, <h1>, big picture) becomes the title and the featured image of the post.
+ */
+function articleFromPage (raw, { siteUrl = '', path: ownPath = '' } = {}) {
+    const attr = (tag, name) => ((new RegExp('\\s' + name + '="([^"]*)"').exec(tag) || [])[1] || '');
+    let cover = null;
+    let html = String(raw || '')
+        .replace(/<(style|script)\b[\s\S]*?<\/\1>/gi, '')
+        .replace(/\[et_pb_(?:fullwidth_)?image\b[^\]]*\]/g, tag => {
+            const image = { url: attr(tag, 'src'), alt: attr(tag, 'alt') };
+
+            if (!/^https?:/.test(image.url)) return '';
+            if (!cover) { cover = image; return ''; }
+            return `\n\n<img src="${image.url}" alt="${image.alt}">\n\n`;
+        })
+        .replace(/\[\/?et_pb_[^\]]*\]/g, '\n\n')
+        .replace(/<\/?div>/gi, '\n\n')
+        .replace(/<h[1-6][^>]*>(?:\s|&nbsp;)*<\/h[1-6]>/gi, '')
+        .trim();
+
+    // "ПОЛЕЗНЫЕ СТАТЬИ" / "Почему Кипр": the headings before the first text, up to the <h1>
+    let title = '';
+    const head = /^(?:\s*<h[2-6][^>]*>(?:(?!<\/h)[\s\S])*<\/h[2-6]>)*\s*<h1[^>]*>([\s\S]*?)<\/h1>/i.exec(html);
+
+    if (head) {
+        title = head[1].replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+        html = html.slice(head[0].length).trim();
+    }
+
+    // the post has its own <h1>
+    html = html.replace(/<(\/?)h1\b/gi, '<$1h2');
+
+    // "[example.com]" linked to the page itself: leftovers of a text generator
+    if (siteUrl && ownPath) {
+        const own = (siteUrl + ownPath).replace(/\/+$/, '').replace(/^https?:\/\/(www\.)?/, '');
+
+        html = html.replace(/\s*<a\b[^>]*\shref="([^"]*)"[^>]*>((?:(?!<\/a>)[\s\S])*)<\/a>/gi, (all, href, text) =>
+            href.replace(/[?#].*$/, '').replace(/\/+$/, '').replace(/^https?:\/\/(www\.)?/, '') === own && /^\s*\[[^\]]*\]\s*$/.test(text.replace(/<[^>]*>/g, '')) ? '' : all);
+    }
+
+    return { html, title, cover };
+}
+
+/**
+ * HTML in another language with the phrases of TranslatePress (it translates text node by text node).
+ * → { html, covered: 0…1 share of the text that has a translation, missing: [phrases left as they are] }
+ */
+function translateHtml (html, dictionary) {
+    const missing = [];
+    let total = 0;
+    let found = 0;
+    const phrase = text => {
+        if (!/\p{L}/u.test(text) || /^\s*(https?:\/\/|www\.)?[\w.-]+@?[\w-]*\.[a-z]{2,}\S*\s*$/i.test(text)) return text;
+
+        const known = dictionary.get(phraseKey(text));
+
+        total += text.length;
+
+        if (known === undefined) {
+            missing.push(text.replace(/\s+/g, ' ').trim());
+            return text;
+        }
+
+        found += text.length;
+        return /^\s*/.exec(text)[0] + String(known).trim() + /\s*$/.exec(text)[0];
+    };
+    const out = String(html || '')
+        .split(/(<[^>]*>|\[[^\]]*\])/)
+        .map((part, i) => {
+            if (i % 2 === 0) return phrase(part);
+            return part.replace(/(\s(?:alt|title)=")([^"]+)(")/gi, (all, a, value, b) => a + (dictionary.get(phraseKey(value)) || value).replace(/"/g, '&quot;') + b);
+        })
+        .join('');
+
+    return { html: out, covered: total ? found / total : 0, missing };
+}
+
 /** Yoast templates: %%title%% %%sep%% %%sitename%%… */
 function yoast (value, { title, siteName }) {
     if (!value) return '';
@@ -109,19 +187,33 @@ const prettyName = name => {
     return s === s.toUpperCase() && /[a-zа-яё]/i.test(s) ? s.charAt(0) + s.slice(1).toLowerCase() : s;
 };
 
+const ARTICLES = { ru: 'Статьи', en: 'Articles', de: 'Artikel', el: 'Άρθρα' };
+
 /** Default mapping from the scan (the user reviews it in the import window). */
 function presets (scanResult) {
     const source = langOf(scanResult.site.language);
     const languages = { [source]: { site: '' } };
     const types = [];
 
+    // languages translated with TranslatePress
+    for (const lang of Object.keys(scanResult.site.dictionaries || {})) if (!languages[lang]) languages[lang] = { site: '' };
+
     for (const t of scanResult.types) {
-        if (t.type === 'page') continue;
+        if (t.type === 'page') {
+            const only = (scanResult.pages || []).filter(p => p.article).map(p => p.id);
+
+            types.push({
+                type: 'page', label: t.label, count: t.published, enabled: only.length > 0, only, pages: scanResult.pages || [],
+                urlPrefix: '/', tags: [{ slug: 'articles', names: { ...ARTICLES } }], terms: {}, fields: {},
+                stripRefFromTitle: false, introFromExcerpt: false, gallery: '', languageFields: {}
+            });
+            continue;
+        }
 
         const keys = new Set(t.metaKeys.map(k => k.key));
         const isProperty = keys.has('_price') || keys.has('price') || keys.has('_regular_price');
         const tag = t.type === 'post'
-            ? { slug: 'articles', names: { ru: 'Статьи', en: 'Articles', de: 'Artikel', el: 'Άρθρα' } }
+            ? { slug: 'articles', names: { ...ARTICLES } }
             : isProperty ? { slug: 'properties', names: { ru: 'Недвижимость', en: 'Properties', de: 'Immobilien', el: 'Ακίνητα' } }
             : { slug: t.type, names: {} };
         const terms = {};
@@ -147,7 +239,8 @@ function presets (scanResult) {
         }
 
         for (const lang of t.languages) {
-            if (!languages[lang.lang]) languages[lang.lang] = { site: '', prefix: lang.prefix };
+            if (!languages[lang.lang]) languages[lang.lang] = { site: '' };
+            if (!languages[lang.lang].prefix) languages[lang.lang].prefix = lang.prefix;
         }
 
         types.push({
@@ -169,6 +262,16 @@ function presets (scanResult) {
     return { sourceLanguage: source, languages, types };
 }
 
+/** Share of a text that must have a translation in TranslatePress to be imported in that language */
+const MIN_COVERED = 0.7;
+
+function pagePath (model, page) {
+    const slugs = [];
+
+    for (let p = page, depth = 0; p && depth < 10; p = model.posts.get(Number(p.post_parent)), depth++) slugs.unshift(decodeURIComponent(p.post_name || ''));
+    return '/' + slugs.filter(Boolean).join('/') + '/';
+}
+
 /**
  * Items to import.
  * → [{ key: 'product:123', wpId, type, created, modified, slug, oldPath, featured: {url, alt}, gallery: [{url, alt}],
@@ -183,6 +286,8 @@ function buildItems (model, mapping) {
         if (!tm.enabled) continue;
 
         for (const p of published(model, tm.type)) {
+            if (Array.isArray(tm.only) && !tm.only.some(id => Number(id) === Number(p.ID))) continue;
+
             const meta = model.meta(p.ID);
             const slug = decodeURIComponent(p.post_name || '') || String(p.ID);
             const viewSettings = {};
@@ -217,6 +322,14 @@ function buildItems (model, mapping) {
                 if (rule.action === 'tag') tags.push({ slug: rule.slug || term.slug, names: rule.names || { [mapping.sourceLanguage]: term.name } });
             }
 
+            // pages: the address holds the parent pages, the header of the page becomes title and cover
+            const isPage = tm.type === 'page';
+            const wpPath = isPage ? pagePath(model, p) : (tm.urlPrefix || '/').replace(/\/?$/, '/') + slug + '/';
+            const article = isPage ? articleFromPage(p.post_content, { siteUrl: model.siteUrl, path: wpPath }) : null;
+            const source = article
+                ? { title: article.title || prettyName(p.post_title), content: article.html, metaTitle: yoast(meta._yoast_wpseo_title, { title: p.post_title, siteName }), metaDescription: yoast(meta._yoast_wpseo_metadesc, { title: p.post_title, siteName }) }
+                : null;
+            const notes = {};
             const thumb = meta._thumbnail_id ? model.attachment(meta._thumbnail_id) : null;
             const gallery = tm.gallery ? String(meta[tm.gallery] || '').split(',').map(id => model.attachment(id.trim())).filter(Boolean) : [];
             const langs = {};
@@ -227,8 +340,8 @@ function buildItems (model, mapping) {
                 let title, content, excerpt, metaTitle, metaDescription;
 
                 if (lang === mapping.sourceLanguage) {
-                    title = p.post_title;
-                    content = p.post_content;
+                    title = source ? source.title : p.post_title;
+                    content = source ? source.content : p.post_content;
                     excerpt = p.post_excerpt;
                     metaTitle = yoast(meta._yoast_wpseo_title, { title: p.post_title, siteName });
                     metaDescription = yoast(meta._yoast_wpseo_metadesc, { title: p.post_title, siteName });
@@ -240,6 +353,23 @@ function buildItems (model, mapping) {
                     excerpt = lf.excerpt ? meta[lf.excerpt] : '';
                     metaTitle = lf.metaTitle ? meta[lf.metaTitle] || '' : '';
                     metaDescription = lf.metaDescription ? meta[lf.metaDescription] || '' : '';
+
+                    const dictionary = model.dictionaries[lang];
+
+                    // no fields in this language: the phrases TranslatePress has (texts it covers only in part are left out)
+                    if (dictionary && (!String(title || '').trim() || !String(content || '').trim())) {
+                        const phrase = text => dictionary.get(phraseKey(text)) || '';
+                        const ref = splitRef(p.post_title);
+                        const base = source || { title: p.post_title, content: p.post_content, metaTitle: yoast(meta._yoast_wpseo_title, { title: p.post_title, siteName }), metaDescription: yoast(meta._yoast_wpseo_metadesc, { title: p.post_title, siteName }) };
+                        const text = translateHtml(convertText(base.content).html, dictionary);
+
+                        title = phrase(base.title) || (ref.ref && phrase(ref.title)) || (source && prettyName(phrase(p.post_title))) || '';
+                        content = text.covered >= MIN_COVERED ? text.html : '';
+                        excerpt = tm.introFromExcerpt ? translateHtml(p.post_excerpt, dictionary).html : '';
+                        metaTitle = phrase(base.metaTitle);
+                        metaDescription = phrase(base.metaDescription);
+                        if (content && text.missing.length) notes[lang] = text.missing;
+                    }
 
                     if (!String(title || '').trim() || !String(content || '').trim()) continue;   // no translation
                 }
@@ -266,11 +396,13 @@ function buildItems (model, mapping) {
                 created: Date.parse(String(p.post_date_gmt).replace(' ', 'T') + 'Z') || Date.parse(String(p.post_date).replace(' ', 'T')) || Date.now(),
                 modified: Date.parse(String(p.post_modified_gmt).replace(' ', 'T') + 'Z') || Date.now(),
                 slug,
-                oldPath: (tm.urlPrefix || '/').replace(/\/?$/, '/') + slug + '/',
+                oldPath: wpPath,
                 // earlier addresses of the same item – WordPress redirects them, so links and search results still use them
                 oldPaths: model.oldSlugs(p.ID).map(old => { try { return decodeURIComponent(old); } catch (e) { return old; } })
                     .filter(old => old && old !== slug).map(old => (tm.urlPrefix || '/').replace(/\/?$/, '/') + old + '/'),
-                featured: thumb ? { url: thumb.url, alt: thumb.alt } : (gallery[0] ? { url: gallery[0].url, alt: gallery[0].alt } : null),
+                /** phrases without a translation, left in the main language: { en: ['…'] } */
+                notes,
+                featured: thumb ? { url: thumb.url, alt: thumb.alt } : article && article.cover ? article.cover : (gallery[0] ? { url: gallery[0].url, alt: gallery[0].alt } : null),
                 gallery: gallery.map(g => ({ url: g.url, alt: g.alt })),
                 viewSettings,
                 flags: [...new Set(flags)],
@@ -361,4 +493,4 @@ function redirects (items, { langPaths = {}, urls = {}, slugOf = item => item.sl
     return lines.join('\n') + '\n';
 }
 
-module.exports = { buildItems, presets, convertText, splitRef, normalizeRef, mapCoords, galleryHtml, composeText, redirects, publiiPaths, yoast, guessStatus, langOf, unserialize };
+module.exports = { buildItems, presets, convertText, splitRef, normalizeRef, mapCoords, galleryHtml, composeText, redirects, publiiPaths, yoast, guessStatus, langOf, unserialize, articleFromPage, translateHtml };

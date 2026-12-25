@@ -5,8 +5,8 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const { DatabaseSync } = require('node:sqlite');
 const { readDump, parseValues } = require('../dump');
-const { createModel, scan, unserialize } = require('../model');
-const { presets, buildItems, convertText, splitRef, redirects } = require('../convert');
+const { createModel, scan, unserialize, phraseKey } = require('../model');
+const { presets, buildItems, convertText, splitRef, redirects, articleFromPage, translateHtml } = require('../convert');
 const { createWriter } = require('../writer');
 const { createService, mergeRedirects } = require('../index');
 const { createPubliiData } = require('../../ai-assistant/agent/publii-data');
@@ -110,7 +110,7 @@ describe('Publii Plus: WordPress import – scan and conversion', () => {
         assert.deepEqual(result.types[0].languages.map(l => [l.lang, l.fields.excerpt, l.fields.metaTitle]), [['en', 'ph_en_short', 'ph_en_seo_title']]);
         assert.equal(mapping.sourceLanguage, 'ru');
         assert.deepEqual(Object.keys(mapping.languages), ['ru', 'en']);
-        assert.deepEqual(mapping.types.map(t => t.type), ['product', 'post']);
+        assert.deepEqual(mapping.types.map(t => t.type), ['product', 'post', 'page']);
     });
 
     it('presets: price/ref/status for products, "all" category and keyword tags skipped, home category → featured', () => {
@@ -162,6 +162,67 @@ describe('Publii Plus: WordPress import – scan and conversion', () => {
             '/product/villa-sea-as1123/  /villa-sea-as1123/  301\n/en/product/villa-sea-as1123/  /en/villa-sea-as1123/  301');
         assert.equal(mergeRedirects('/a /b 301\n', 'X'), '/a /b 301\n\n# --- Publii Plus: WordPress redirects (start) ---\nX\n# --- Publii Plus: WordPress redirects (end) ---\n');
         assert.equal(mergeRedirects(mergeRedirects('/a /b 301\n', 'X'), 'Y').match(/X|Y/g).join(), 'Y');
+    });
+});
+
+describe('Publii Plus: WordPress import – pages and TranslatePress', () => {
+    const divi = text => `[et_pb_section fb_built="1"][et_pb_row][et_pb_text a="1"]<h3>ПОЛЕЗНЫЕ СТАТЬИ</h3>\n<h1>Почему Кипр</h1>[/et_pb_text][et_pb_image src="https://old.example/wp-content/uploads/cyprus.jpg" alt="Кипр"][/et_pb_image]` +
+        `[et_pb_text]<h1>Климат</h1>\n<p>${text}</p><div><p>Море – рядом. <a href="https://www.old.example/info/why/">[old.example]</a></p></div>[/et_pb_text][et_pb_image src="https://old.example/wp-content/uploads/b.jpg"][/et_pb_image][/et_pb_row][/et_pb_section]`;
+    const long = 'Солнце светит почти круглый год. '.repeat(60).trim();
+    const page = (ID, post_name, post_title, post_content, post_parent = 0) => ({ ID, post_name, post_title, post_content, post_parent, post_type: 'page', post_status: 'publish', post_date: '2026-01-0' + ID + ' 10:00:00', post_date_gmt: '2026-01-0' + ID + ' 10:00:00', post_modified_gmt: '2026-01-01 10:00:00', post_excerpt: '' });
+    const phrases = pairs => pairs.map(([original, translated, status = 2]) => ({ original, translated, status }));
+    const siteModel = () => createModel({
+        prefix: 'wp_',
+        options: { home: 'https://old.example', siteurl: 'https://old.example', WPLANG: 'ru_RU', page_on_front: '1' },
+        tables: {
+            posts: [page(1, 'home', 'Главная', long), page(2, 'info', 'ИНФОРМАЦИЯ', 'x'), page(3, 'why', 'ПОЧЕМУ КИПР', divi(long), 2), page(4, 'cookie-policy', 'Cookies', long), page(5, 'untranslated', 'Без перевода', long + ' Ещё.')],
+            postmeta: [{ post_id: 3, meta_key: '_yoast_wpseo_title', meta_value: 'Кипр: климат' }], terms: [], term_taxonomy: [], term_relationships: [], options: []
+        },
+        dictionaries: {
+            trp_dictionary_ru_ru_en_us: phrases([['Почему Кипр', 'Why Cyprus'], ['Климат', 'Climate, automatic', 1], ['Климат', 'Climate'], [long, 'The sun shines.'], ['Море — рядом.', 'The sea is near.'], ['Кипр: климат', 'Cyprus: climate']]),
+            trp_dictionary_ru_ru_de_de_formal: phrases([['Климат', 'Klima']]),
+            trp_dictionary_en_us_el: phrases([['Other', 'Άλλο']])
+        }
+    });
+
+    it('guesses which pages are articles; the picked ones become posts with title, cover and address of the page', () => {
+        const m = siteModel();
+        const s = scan(m);
+        const mapping = presets(s);
+
+        assert.deepEqual(s.pages.filter(p => p.article).map(p => p.slug).sort(), ['untranslated', 'why']);
+        assert.deepEqual(Object.keys(mapping.languages), ['ru', 'en', 'de']);
+
+        mapping.languages.ru.site = 'ru';
+        mapping.languages.en.site = 'en';
+        mapping.types.find(t => t.type === 'page').only = [3];
+
+        const [item, ...rest] = buildItems(m, mapping);
+        assert.equal(rest.length, 0);
+        assert.equal(item.oldPath, '/info/why/', 'the address of a subpage');
+        assert.deepEqual(item.tags.map(t => t.slug), ['articles']);
+        assert.deepEqual(item.featured, { url: 'https://old.example/wp-content/uploads/cyprus.jpg', alt: 'Кипр' });
+        assert.equal(item.langs.ru.title, 'Почему Кипр');
+        assert.equal(item.langs.ru.html.replace(/\s*\n+\s*/g, ''), `<h2>Климат</h2><p>${long}</p><p>Море – рядом.</p><p><img src="https://old.example/wp-content/uploads/b.jpg" alt=""></p>`);
+
+        assert.equal(item.langs.en.title, 'Why Cyprus');
+        assert.equal(item.langs.en.metaTitle, 'Cyprus: climate');
+        assert.match(item.langs.en.html, /<h2>Climate<\/h2>\s*<p>The sun shines\.<\/p>\s*<p>The sea is near\.\s*<\/p>/);
+        assert.deepEqual(item.langs.en.images, ['https://old.example/wp-content/uploads/b.jpg']);
+    });
+
+    it('a text TranslatePress covers only in part is not imported in that language; single gaps are reported', () => {
+        const m = siteModel();
+        const mapping = presets(scan(m));
+        for (const l of ['ru', 'en', 'de']) mapping.languages[l].site = l;
+
+        const items = buildItems(m, mapping);
+        assert.deepEqual(items.map(i => Object.keys(i.langs).join()).sort(), ['ru', 'ru,en']);
+
+        const out = translateHtml('<p>Климат</p><p>Нет перевода</p><p>https://a.example</p>', new Map([[phraseKey('Климат'), 'Climate']]));
+        assert.deepEqual(out.missing, ['Нет перевода']);
+        assert.equal(out.html, '<p>Climate</p><p>Нет перевода</p><p>https://a.example</p>');
+        assert.equal(articleFromPage('<p>Без шапки</p><h1>Раздел</h1>').title, '');
     });
 });
 

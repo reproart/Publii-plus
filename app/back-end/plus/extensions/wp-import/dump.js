@@ -7,12 +7,14 @@ const zlib = require('zlib');
 const readline = require('readline');
 
 const TABLES = ['posts', 'postmeta', 'terms', 'term_taxonomy', 'term_relationships', 'options'];
+/** TranslatePress: one table per language pair, trp_dictionary_ru_ru_en_us */
+const DICTIONARY = /^trp_dictionary_[a-z0-9_]+$/;
 
 /** Options worth keeping (the table is mostly transients and caches). */
 const OPTIONS = new Set([
     'siteurl', 'home', 'blogname', 'blogdescription', 'WPLANG', 'permalink_structure', 'category_base', 'tag_base',
     'woocommerce_permalinks', 'active_plugins', 'template', 'stylesheet', 'trp_settings', 'icl_sitepress_settings',
-    'polylang', 'woocommerce_currency'
+    'polylang', 'woocommerce_currency', 'page_on_front', 'page_for_posts'
 ]);
 
 const ESCAPES = { n: '\n', r: '\r', t: '\t', 0: '\0', Z: '\x1a', b: '\b' };
@@ -88,14 +90,14 @@ function parseValues (s, start) {
 function tableKind (name, prefix) {
     if (!prefix || !name.startsWith(prefix)) return null;
     const kind = name.slice(prefix.length);
-    return TABLES.includes(kind) ? kind : null;
+    return TABLES.includes(kind) || DICTIONARY.test(kind) ? kind : null;
 }
 
 /**
  * @param {string} file  .sql or .sql.gz
  * @param {object} [o]
  * @param {function} [o.onProgress]  (bytesRead, totalBytes)
- * @returns {Promise<{prefix, tables: {posts: object[], postmeta: object[], …}, options: object}>}
+ * @returns {Promise<{prefix, tables: {posts: object[], postmeta: object[], …}, options: object, dictionaries: object}>}
  */
 async function readDump (file, { onProgress = () => {} } = {}) {
     const total = fs.statSync(file).size;
@@ -112,6 +114,7 @@ async function readDump (file, { onProgress = () => {} } = {}) {
     const lines = readline.createInterface({ input, crlfDelay: Infinity });
     const columns = {};
     const tables = Object.fromEntries(TABLES.map(t => [t, []]));
+    const dictionaries = {};
     let prefix = '';
     let creating = null;
     let pending = '';
@@ -136,6 +139,14 @@ async function readDump (file, { onProgress = () => {} } = {}) {
         for (const values of parseValues(statement, m[0].length)) {
             const row = {};
             cols.forEach((c, i) => { row[c] = values[i]; });
+
+            // status 0: not translated; most rows of the table
+            if (DICTIONARY.test(kind)) {
+                if (!Number(row.status) || !row.translated) continue;
+                dictionaries[kind] = dictionaries[kind] || [];
+                dictionaries[kind].push({ original: row.original, translated: row.translated, status: Number(row.status) });
+                continue;
+            }
 
             if (kind === 'options' && !OPTIONS.has(row.option_name)) continue;
             tables[kind].push(row);
@@ -178,7 +189,7 @@ async function readDump (file, { onProgress = () => {} } = {}) {
 
     for (const row of tables.options) options[row.option_name] = row.option_value;
 
-    return { prefix, tables, options };
+    return { prefix, tables, options, dictionaries };
 }
 
 module.exports = { readDump, parseValues, TABLES };

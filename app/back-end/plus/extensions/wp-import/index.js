@@ -56,7 +56,7 @@ function mergeMapping (saved, preset) {
 
     const types = preset.types.map(p => {
         const s = (saved.types || []).find(t => t.type === p.type);
-        return s ? { ...p, ...s, terms: { ...p.terms, ...(s.terms || {}) }, languageFields: p.languageFields, count: p.count, label: p.label } : p;
+        return s ? { ...p, ...s, ...(p.pages ? { pages: p.pages } : {}), terms: { ...p.terms, ...(s.terms || {}) }, languageFields: p.languageFields, count: p.count, label: p.label } : p;
     });
     const languages = { ...preset.languages };
 
@@ -219,6 +219,9 @@ function createService ({ appDir, writerFor, sites = () => ({}), sitesDir, adopt
                 progress.phase = 'writing';
                 progress.total = items.reduce((n, i) => n + langs.filter(([lang]) => i.langs[lang]).length, 0);
 
+                const written = action => action === 'created' || action === 'updated';
+                const actions = {};   // what this run did: item → language → action
+
                 for (const item of items) {
                     for (const [lang, conf] of langs) {
                         if (!item.langs[lang]) continue;
@@ -235,7 +238,11 @@ function createService ({ appDir, writerFor, sites = () => ({}), sitesDir, adopt
                             } });
 
                             entry[result.action]++;
+                            (actions[item.key] = actions[item.key] || {})[lang] = result.action;
                             state.items[item.key] = { ...(state.items[item.key] || {}), [lang]: result.entry };
+                            const left = (item.notes || {})[lang];
+
+                            if (left && written(result.action)) entry.errors.push(`${item.slug} (${lang}): ${left.length} phrase(s) have no translation in WordPress and stay in the main language: "${left[0].slice(0, 80)}"…`);
                             for (const e of result.errors) entry.errors.push(`${item.slug} (${lang}): ${e}`);
                         } catch (e) {
                             entry.errors.push(`${item.slug} (${lang}): ${e.message}`);
@@ -254,9 +261,18 @@ function createService ({ appDir, writerFor, sites = () => ({}), sitesDir, adopt
                     for (const [lang, conf] of langs) {
                         if (lang === mapping.sourceLanguage) continue;
 
-                        const pairs = Object.values(state.items)
-                            .filter(e => e[mapping.sourceLanguage] && e[lang])
-                            .map(e => ({ sourceId: e[mapping.sourceLanguage].postId, targetId: e[lang].postId }));
+                        const pairs = Object.entries(state.items)
+                            .filter(([, e]) => e[mapping.sourceLanguage] && e[lang] && !e[mapping.sourceLanguage].incomplete && !e[lang].incomplete)
+                            .map(([key, e]) => {
+                                const done = actions[key] || {};
+                                const source = done[mapping.sourceLanguage];
+
+                                return {
+                                    sourceId: e[mapping.sourceLanguage].postId,
+                                    targetId: e[lang].postId,
+                                    fresh: written(source) || (written(done[lang]) && source === 'unchanged')
+                                };
+                            });
 
                         try {
                             entry.adopted += (await adopt(site, conf.site, pairs)).adopted || 0;

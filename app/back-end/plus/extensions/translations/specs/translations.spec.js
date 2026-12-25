@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { createPubliiData } = require('../../ai-assistant/agent/publii-data');
-const { segment } = require('../segments');
+const { segment, align } = require('../segments');
 const { remapLinks, linkedFiles } = require('../links');
 const { translatePost, batches } = require('../translate');
 const { createEngine } = require('../engine');
@@ -160,6 +160,48 @@ describe('Publii Plus: translations – pieces of the text', () => {
         // text for readers inside a shortcode is still translated
         assert.equal(segment('<p>[contact-form message="Здравствуйте"]</p>', 'tinymce').pieces.length, 1);
         assert.equal(segment('[контакты](https://a.example)', 'markdown').pieces.length, 1);
+    });
+
+    it('memory: only changed parts go to the model, also with a translation written by a person', () => {
+        const fig = n => `<figure class="gallery__item"><a href="#DOMAIN_NAME#gallery/${n}.jpg"><img src="#DOMAIN_NAME#gallery/${n}-t.jpg" alt="Вилла" /></a></figure>`;
+        const gallery = (...n) => `<div class="gallery">${n.map(fig).join('')}</div>`;
+        const ru = (p2, photos) => `<h3>Вилла</h3>\n<div>Один</div>\n<p>${p2}</p>\n<h3></h3>\n<h2>Детали</h2>\n<ul><li>Сад</li></ul>\n${gallery(...photos)}\n<p>[map lat=1 lng=2]</p>`;
+        // another heading level, no empty heading, one more paragraph at the end
+        const en = `<h3>Villa</h3>\n<p>One</p>\n<p>Two</p>\n<h3>Details</h3>\n<ul><li>Garden</li></ul>\n<p>Call us</p>\n${gallery(1, 2).replace(/Вилла/g, 'Villa')}\n<p>[map lat=1 lng=2]</p>`;
+        const memory = align(ru('Два', [1, 2]), en, 'tinymce', { foreign: true });
+
+        const photo = segment(ru('Два', [2, 1, 3]), 'tinymce', memory);
+        assert.deepEqual(photo.pieces, []);
+        assert.equal(photo.rebuild([]).replace(/\n+/g, ''), en.replace(gallery(1, 2).replace(/Вилла/g, 'Villa'), gallery(2, 1, 3).replace(/Вилла/g, 'Villa')).replace('</p>\n<h3>Details', '</p><h3></h3><h3>Details').replace(/\n+/g, ''));
+
+        const text = segment(ru('Два и бассейн', [1, 2]), 'tinymce', memory);
+        assert.deepEqual(text.pieces, ['<p>Два и бассейн</p>']);
+        assert.match(text.rebuild(['<p>Two and a pool</p>']), /<p>One<\/p>\n<p>Two and a pool<\/p>[\s\S]*<li>Garden<\/li><\/ul>\n<p>Call us<\/p>\n<div class="gallery">/);
+    });
+
+    it('memory: texts of a different shape are kept as a whole or by sections; links of the other website are not reused', () => {
+        const ru = '<p>Раз</p><p>Два</p>';
+        const whole = align(ru + '<hr>', '<p>One and two</p><hr>', 'tinymce');
+        assert.equal(segment(ru + '<hr><hr>', 'tinymce', whole).rebuild([]), '<p>One and two</p><hr><hr>');
+        assert.deepEqual(segment('<p>Раз</p><p>Три</p><hr>', 'tinymce', whole).pieces, ['<p>Раз</p><p>Три</p>']);
+
+        const linked = '<p>See <a href="#INTERNAL_LINK#/post/7">it</a></p>';
+        assert.deepEqual(align('<p>Раз</p>', linked, 'tinymce', { foreign: true }), {});
+        assert.equal(Object.values(align('<p>Раз</p>', linked, 'tinymce')).length, 1);
+
+        const md = align('# Дом\n\nРаз\n\n- а\n- б', '# House\n\nOne\n\n- a\n- b', 'markdown');
+        const s = segment('# Дом\n\nРаз!\n\n- а\n- б', 'markdown', md);
+        assert.deepEqual(s.pieces, ['Раз!']);
+        assert.equal(s.rebuild(['One!']), '# House\n\nOne!\n\n- a\n- b');
+
+        const block = (type, content) => ({ id: type, type, content });
+        const b1 = [block('publii-header', 'Дом'), block('publii-paragraph', 'Раз')];
+        const b2 = [block('publii-header', 'House'), block('publii-paragraph', 'One')];
+        const bm = align(JSON.stringify(b1), JSON.stringify(b2), 'blockeditor');
+        b1[1].content = 'Два';
+        const bs = segment(JSON.stringify(b1), 'blockeditor', bm);
+        assert.deepEqual(bs.pieces, ['Два']);
+        assert.deepEqual(JSON.parse(bs.rebuild(['Two'])).map(b => b.content), ['House', 'Two']);
     });
 
     it('translates in batches and falls back to single pieces when the model merges them', async () => {
@@ -411,5 +453,46 @@ describe('Publii Plus: translations – mirroring posts into language websites',
         assert.equal(t.service.status('en').items.find(i => i.sourceId === a).state, 'outdated');
         await t.service.run('en');
         assert.equal(t.data.readPost('ru', ruA).text, '[ru] Version two');
+    });
+
+    it('adopted translations: a later import does not hide changes or edits; the human text stays except what changed', async () => {
+        const t = setup();
+        const html = (p2, photo) => `<p>Раз</p>\n<p>${p2}</p>\n<div class="gallery"><figure class="gallery__item"><a href="#DOMAIN_NAME#gallery/${photo}.jpg"><img src="#DOMAIN_NAME#gallery/${photo}-t.jpg" alt="Вилла" /></a></figure></div>`;
+        const a = t.post('ru', { title: 'Вилла', slug: 'villa', text: html('Два', 1), editor: 'tinymce', metaTitle: 'Вилла SEO' });
+        const b = t.post('ru', { title: 'Дом', slug: 'house', text: '<p>Дом</p>', editor: 'tinymce' });
+        const enA = t.post('en', { title: 'The villa', slug: 'villa', text: html('Second, by a person', 1).replace('Раз', 'First, by a person').replace('Вилла', 'The villa'), editor: 'tinymce', metaTitle: 'Villa by a person' });
+        const enB = t.post('en', { title: 'House', slug: 'house', text: '<p>House</p>', editor: 'tinymce' });
+        const pairs = fresh => [{ sourceId: a, targetId: enA, fresh }, { sourceId: b, targetId: enB, fresh }];
+        const state = id => t.service.status('ru').items.find(i => i.sourceId === id).state;
+
+        t.service.save('ru', { targets: [{ site: 'en' }] });
+        assert.deepEqual(t.service.adopt('ru', 'en', pairs(true)), { adopted: 2 });
+
+        await new Promise(r => setTimeout(r, 1100));
+        t.db('ru').prepare('UPDATE posts SET text = @text WHERE id = @id').run({ text: html('Два', 2), id: a });
+        t.db('en').prepare("UPDATE posts SET text = '<p>House, corrected</p>', modified_at = modified_at + 60000 WHERE id = @id").run({ id: enB });
+
+        // the import runs again and writes nothing
+        assert.deepEqual(t.service.adopt('ru', 'en', pairs(false)), { adopted: 0 });
+        assert.deepEqual([state(a), state(b)], ['outdated', 'edited']);
+
+        // only a photo changed: nothing for the model
+        const entry = await t.service.run('ru');
+        assert.deepEqual([entry.updated, entry.error, t.calls.length], [1, '', 0]);
+        let post = t.data.readPost('en', enA);
+        assert.equal(post.title, 'The villa');
+        assert.equal(post.metaTitle, 'Villa by a person');
+        assert.match(post.text, /First, by a person[\s\S]*Second, by a person[\s\S]*gallery\/2\.jpg[\s\S]*alt="The villa"/);
+
+        // one paragraph changed: only it is translated
+        t.db('ru').prepare('UPDATE posts SET text = @text WHERE id = @id').run({ text: html('Два и бассейн', 2), id: a });
+        await t.service.run('ru');
+        assert.deepEqual(t.calls.map(c => c.json), [{ segments: ['<p>Два и бассейн</p>'] }]);
+        post = t.data.readPost('en', enA);
+        assert.match(post.text, /First, by a person<\/p>\n<p>\[en\] Два и бассейн/);
+
+        // "Overwrite" is a new translation of everything
+        await t.service.overwrite('ru', a, 'en');
+        assert.match(t.data.readPost('en', enA).text, /\[en\] Раз/);
     });
 });
