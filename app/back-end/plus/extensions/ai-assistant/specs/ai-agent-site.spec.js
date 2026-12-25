@@ -200,7 +200,7 @@ describe('Publii Plus: AI agent – menus, theme settings, pages, website settin
         const out = await runWrite(t, 'set_site_settings', { display_name: 'PaphosHome', domain: 'https://www.paphos-home.com/', seo: { homepageMetaTitle: 'Новая недвижимость в Пафосе', pageMetaTitle: '%pagetitle | %sitename', usePageAsFrontpage: true, pageAsFrontpage: page } });
         const c = t.read('site.config.json');
 
-        assert.equal(out.card.title, 'Change 6 website setting(s)');
+        assert.equal(out.card.title, 'Change 6 website settings');
         assert.deepEqual([c.displayName, c.domain, c.advanced.homepageMetaTitle, c.advanced.pageMetaTitle, c.advanced.usePageAsFrontpage, c.advanced.pageAsFrontpage, c.name, c.theme],
             ['PaphosHome', 'https://www.paphos-home.com', 'Новая недвижимость в Пафосе', '%pagetitle | %sitename', true, page, 'ph', 'wall']);
         assert.deepEqual(out.refresh, [{ kind: 'site', postId: null }]);

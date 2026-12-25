@@ -47,7 +47,10 @@ Plugin workshop: `app/back-end/plus/extensions/plugin-workshop/` (copies with ba
 
 AI agent: `app/back-end/plus/extensions/ai-assistant/agent/` (loop with approvals/undo in `index.js`, tools in `tools.js`,
 targeted post updates on Publii's models in `publii-data.js`; tool calling = `chat()` in `providers/index.js`) +
-`app/src/plus/extensions/ai-agent/` (slot `site-sidebar`). Data specs use `node:sqlite` with `app/back-end/sql/1.0.0.sql`.
+`app/src/plus/extensions/ai-agent/` (slot `site-sidebar`). Chat state lives in `chats.js` (per website, outside of the
+components; `shared.js` connects it to the store), follows a running request with `agent:poll` (entries changed since a revision);
+`agent:resume` goes on after an error. New tools need a label in `format.js` (tested). Publii's sidebar has `user-select: none` –
+texts shown in its slots must switch it back on. Data specs use `node:sqlite` with `app/back-end/sql/1.0.0.sql`.
 Web tools: `agent/web.js` (checkUrl with DNS/private-address checks, hidden Electron window in session `plus-agent-web`,
 `extractInPage` runs in the page, `downloadImage`, `sanitizeSvg`), `agent/post-images.js` (gallery markup); tools `fetch_page`,
 `list_post_images`, `set_post_images`. Read tools may return `_images` (data URLs) – the loop sends them as a user message

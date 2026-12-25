@@ -41,6 +41,17 @@ function contentFor (editor, markdown, ctx) {
     throw new Error('This post uses the block editor: its content can only be changed in the editor (AI panel). Title, tags and SEO fields can be changed.');
 }
 
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+const shown = v => (v === '' || v === undefined || v === null ? '(empty)' : typeof v === 'string' ? `“${v}”` : String(v));
+
+/** displayName → Website name, seo.homepageMetaTitle → SEO: homepage meta title */
+function settingLabel (key) {
+    const known = { displayName: 'Website name', description: 'Description', domain: 'Address (domain)', 'seo.usePageAsFrontpage': 'Use a page as the front page', 'seo.pageAsFrontpage': 'Front page (page id)' };
+
+    if (known[key]) return known[key];
+    return key.replace(/^seo\./, 'SEO: ').replace(/([a-z])([A-Z])/g, (all, a, b) => a + ' ' + b.toLowerCase());
+}
+
 const TOOLS = [
     {
         name: 'get_site_info',
@@ -331,7 +342,7 @@ const TOOLS = [
             if (!work.length) throw new Error('Nothing to import: the inbox has no new or changed files.' + (items.length ? ' Other items: ' + items.map(i => `${i.path} (${i.action}${i.reason ? ': ' + i.reason : ''})`).join(', ') : ''));
 
             return {
-                title: `Import ${work.length} file(s) from the content inbox` + (publish ? ' and sync the website' : ''),
+                title: `Import ${plural(work.length, 'file')} from the content inbox` + (publish ? ' and sync the website' : ''),
                 details: [
                     ...items.map(i => `${i.path}: ${i.action}${i.reason ? ' – ' + i.reason : ''}`),
                     `New posts as: ${c.defaultStatus}`
@@ -401,7 +412,7 @@ const TOOLS = [
             const total = info.preview.types.reduce((n, t) => n + t.items, 0);
 
             return {
-                title: `Import ${args.limit ? Math.min(args.limit, total) : total} WordPress item(s) into ${sites.join(', ')}` + (args.force ? ' (overwrite edited posts)' : ''),
+                title: `Import ${plural(args.limit ? Math.min(args.limit, total) : total, 'WordPress item')} into ${sites.join(', ')}` + (args.force ? ' (overwrite edited posts)' : ''),
                 details: [
                     ...info.preview.types.map(t => `${t.type}: ${t.items} items, ${t.images} images`),
                     `Dump: ${info.dumpFile}`
@@ -713,7 +724,7 @@ const TOOLS = [
             const show = v => (typeof v === 'string' ? `"${v.length > 80 ? v.slice(0, 80) + '…' : v}"` : JSON.stringify(v));
 
             return {
-                title: `Change ${plan.changes.length} theme setting(s) of "${plan.theme}"`,
+                title: `Change ${plural(plan.changes.length, 'theme setting')} of "${plan.theme}"`,
                 details: plan.changes.map(c => `${c.option.group} → ${c.option.label} (${c.option.name}): ${show(c.option.value)} → ${c.download ? c.download + ' (download)' : show(c.value)}`),
                 diff: '',
                 async apply () {
@@ -894,8 +905,8 @@ const TOOLS = [
             const plan = ctx.siteTools.planSiteSettings(ctx.site, { fields, seo: args.seo || {} });
 
             return {
-                title: `Change ${plan.changed.length} website setting(s)`,
-                details: plan.changed.map(c => `${c.key}: ${JSON.stringify(c.from)} → ${JSON.stringify(c.to)}`),
+                title: `Change ${plural(plan.changed.length, 'website setting')}`,
+                details: plan.changed.map(c => `${settingLabel(c.key)}: ${shown(c.from)} → ${shown(c.to)}`),
                 diff: '',
                 apply () {
                     plan.apply();
@@ -923,7 +934,7 @@ const TOOLS = [
             const after = plan.text.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')).join('\n');
 
             return {
-                title: `Set ${plan.lines.length} redirect(s)`,
+                title: `Set ${plural(plan.lines.length, 'redirect')}`,
                 details: plan.lines.slice(0, 30).concat(plan.lines.length > 30 ? [`… and ${plan.lines.length - 30} more`] : []),
                 diff: ctx.createDiff(before ? before + '\n' : '', after ? after + '\n' : '', '_redirects'),
                 apply () {
@@ -1064,10 +1075,10 @@ const TOOLS = [
 
             const rest = queue.length - Math.min(queue.length, max);
 
-            if (rest > 0) details.push(`${rest} more image(s) without alt text – ask again to continue.`);
+            if (rest > 0) details.push(`${plural(rest, 'more image')} without alt text – ask again to continue.`);
 
             return {
-                title: `Add alt text to ${count} image(s) in ${changes.size} post(s)/page(s)` + (failed ? ` (${failed} failed)` : ''),
+                title: `Add alt text to ${plural(count, 'image')} in ${plural(changes.size, 'post or page', 'posts and pages')}` + (failed ? ` (${failed} failed)` : ''),
                 details,
                 diff: '',
                 apply () {

@@ -138,12 +138,40 @@ function createAgent ({ resolveProvider, chat, makeContext, getInstructions = ()
         return e;
     }
 
+    /** Entries created or changed after revision `since` (the chat asks while the agent works) */
+    function changedEntries (session, since = 0) {
+        for (const e of session.entries) {
+            const state = [e.status, e.summary, e.error, e.title, e.undoable].join('\u0000');
+            const known = session.revisions.get(e.id);
+
+            if (!known || known.state !== state) session.revisions.set(e.id, { state, rev: ++session.rev });
+        }
+
+        return session.entries.filter(e => session.revisions.get(e.id).rev > since);
+    }
+
+    /** What the chat shows, without taking anything from the queues of output() */
+    function view (session, since) {
+        const entries = changedEntries(session, since);
+
+        return {
+            entries,
+            rev: session.rev,
+            busy: !!session.controller,
+            pending: session.pending.map(p => ({ callId: p.callId, entryId: p.entryId, name: p.name, kind: p.kind })),
+            usage: session.usage
+        };
+    }
+
     function output (session) {
         const fresh = session.fresh;
         session.fresh = [];
+        changedEntries(session);
 
         return {
             entries: fresh,
+            rev: session.rev,
+            busy: !!session.controller,
             pending: session.pending.map(p => ({ callId: p.callId, entryId: p.entryId, name: p.name, kind: p.kind })),
             usage: session.usage,
             changes: [...session.changes.values()].map(c => ({ id: c.id, title: c.title, undone: c.undone })),
@@ -169,7 +197,7 @@ function createAgent ({ resolveProvider, chat, makeContext, getInstructions = ()
     async function handleCalls (session, calls) {
         for (const call of calls) {
             const tool = toolByName(call.name);
-            const e = entry(session, { type: 'tool', name: call.name, callId: call.id });
+            const e = entry(session, { type: 'tool', name: call.name, callId: call.id, status: 'running' });
 
             try {
                 if (!tool) throw new Error(`Unknown tool "${call.name}".`);
@@ -254,9 +282,10 @@ function createAgent ({ resolveProvider, chat, makeContext, getInstructions = ()
                 if (await handleCalls(session, answer.toolCalls)) return;
             }
 
-            entry(session, { type: 'notice', text: `Stopped after ${MAX_STEPS} steps. Send "continue" to go on.` });
+            entry(session, { type: 'notice', text: `Stopped after ${MAX_STEPS} steps.`, next: 'continue' });
         } catch (error) {
-            entry(session, { type: 'error', text: controller.signal.aborted ? 'Stopped.' : error.message });
+            if (controller.signal.aborted) entry(session, { type: 'notice', text: 'Stopped.', next: 'continue' });
+            else entry(session, { type: 'error', text: error.message, next: 'retry' });
         } finally {
             session.controller = null;
         }
@@ -307,6 +336,8 @@ function createAgent ({ resolveProvider, chat, makeContext, getInstructions = ()
                 refresh: [],
                 notes: [],
                 usage: { input: 0, output: 0 },
+                rev: 0,
+                revisions: new Map(),
                 controller: null
             });
 
@@ -422,9 +453,24 @@ function createAgent ({ resolveProvider, chat, makeContext, getInstructions = ()
         },
 
         history (sessionId) {
+            return view(get(sessionId), 0);
+        },
+
+        /** While the agent works: entries created or changed after revision `since` */
+        poll (sessionId, since = 0) {
+            return view(get(sessionId), Number(since) || 0);
+        },
+
+        /** Go on after an error, a stop or the step limit – with the conversation as it is */
+        async resume (sessionId) {
             const session = get(sessionId);
-            session.fresh = [];
-            return { ...output(session), entries: session.entries };
+
+            if (session.controller) throw new Error('The agent is still working.');
+            if (session.pending.length) throw new Error('Apply or reject the waiting changes first.');
+            if (!session.messages.length) throw new Error('Type a message.');
+
+            await loop(session);
+            return output(session);
         },
 
         close (sessionId) {

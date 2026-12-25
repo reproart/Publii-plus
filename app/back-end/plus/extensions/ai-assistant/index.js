@@ -261,6 +261,8 @@ module.exports = {
         ctx.handle('agent:undo', (event, sessionId, changeId) => agent.undo(sessionId, changeId));
         ctx.handle('agent:cancel', (event, sessionId) => agent.cancel(sessionId));
         ctx.handle('agent:history', (event, sessionId) => agent.history(sessionId));
+        ctx.handle('agent:poll', (event, sessionId, since) => agent.poll(sessionId, since));
+        ctx.handle('agent:resume', (event, sessionId) => agent.resume(sessionId));
         ctx.handle('agent:close', (event, sessionId) => agent.close(sessionId));
         ctx.handle('agent:store-data', (event, site) => data.storeData(agentContext(site).site));
 

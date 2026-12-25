@@ -341,7 +341,7 @@ describe('Publii Plus: AI agent – content inbox and publishing', () => {
         const first = await agent.send(sessionId, 'Import the inbox and publish');
         const card = first.entries.find(e => e.name === 'inbox_import');
         assert.equal(card.status, 'pending', 'auto-apply does not cover publishing');
-        assert.match(card.title, /Import 1 file\(s\) from the content inbox and sync the website/);
+        assert.match(card.title, /Import 1 file from the content inbox and sync the website/);
         assert.deepEqual(card.details.slice(0, 2), ['a.md: create', 'c.md: conflict – edited in Publii']);
         assert.equal(inbox.calls.length, 0);
 
@@ -435,7 +435,7 @@ describe('Publii Plus: AI agent – alt texts', () => {
         const card = first.entries.find(e => e.name === 'write_alt_texts');
 
         assert.equal(card.status, 'pending');
-        assert.equal(card.title, 'Add alt text to 1 image(s) in 1 post(s)/page(s) (1 failed)');
+        assert.equal(card.title, 'Add alt text to 1 image in 1 post or page (1 failed)');
         assert.deepEqual(card.details, [
             '"First" (featured image) – cover.png: Clinic entrance',
             '"First" – a.png: decorative, left empty',

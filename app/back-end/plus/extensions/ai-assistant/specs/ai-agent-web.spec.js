@@ -270,4 +270,43 @@ describe('Publii Plus: AI agent – fetch_page and post images', () => {
         await agent.send(sessionId, 'Make it like the mockup, compare with old.example', { images: ['data:image/png;base64,MOCK'] });
         assert.equal(model.seen.length, 4);
     });
+
+    it('poll shows the steps while the agent works; resume goes on after an error', async () => {
+        const t = setup();
+        let release;
+        let agent;
+        let id;
+        const seen = [];
+        t.web.loadPage = () => new Promise((resolve, reject) => { release = () => reject(new Error('No connection')); });
+
+        let calls = 0;
+        const model = async () => {
+            calls++;
+            if (calls === 1) return { text: 'Looking', toolCalls: [{ id: 'f', name: 'fetch_page', arguments: '{"url":"https://old.example/"}' }], usage: { input: 1, output: 1 } };
+            if (calls === 2) throw new Error('The model is overloaded');
+            return { text: 'Done', toolCalls: [], usage: { input: 1, output: 1 } };
+        };
+
+        agent = agentWith(t, { chat: model });
+        id = agent.start({ site: 's' }).sessionId;
+        const sent = agent.send(id, 'Look at old.example');
+        for (let i = 0; i < 200 && !release; i++) await new Promise(r => setImmediate(r));
+
+        const first = agent.poll(id, 0);
+        seen.push(first.entries.map(e => [e.type, e.status]));
+        assert.deepEqual(seen[0], [['user', undefined], ['assistant', undefined], ['tool', 'running']]);
+        assert.equal(first.busy, true);
+        assert.deepEqual(agent.poll(id, first.rev).entries, []);
+        await assert.rejects(agent.resume(id), /still working/);
+
+        release();
+        const out = await sent;
+        assert.equal(out.entries.length, 4, 'polling takes nothing from the answer');
+        assert.deepEqual(agent.poll(id, first.rev).entries.map(e => [e.type, e.status || e.next]), [['tool', 'error'], ['error', 'retry']]);
+
+        const again = await agent.resume(id);
+        assert.deepEqual(again.entries.map(e => e.text), ['Done']);
+        assert.equal(calls, 3);
+        assert.equal(agent.history(id).entries.length, 5);
+    });
 });

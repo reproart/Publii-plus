@@ -4,7 +4,7 @@
             type="button"
             :class="{ 'plus-agent-launch': true, 'is-open': open }"
             @click="open = !open">
-            <span aria-hidden="true">✦</span> AI agent
+            <span aria-hidden="true">✦</span> AI agent<span v-if="note"> · {{ note }}</span>
         </button>
         <plus-agent-chat
             v-if="open"
@@ -14,6 +14,7 @@
 
 <script>
 import AgentChat from './AgentChat.vue';
+import { useChats } from './shared.js';
 
 let lastOpen = false;
 
@@ -22,6 +23,22 @@ export default {
     components: { 'plus-agent-chat': AgentChat },
     data () {
         return { open: lastOpen };
+    },
+    computed: {
+        /** What happens in the closed chat */
+        note () {
+            const site = this.$store.state.currentSite;
+
+            if (!site || !site.config || !site.config.name) return '';
+
+            const chat = useChats(this).get(site.config.name);
+            const waiting = chat.pending.filter(p => p.kind === 'write').length;
+
+            if (chat.busy) return 'working…';
+            if (this.open) return '';
+            if (waiting) return `${waiting} to approve`;
+            return chat.unread ? 'new answer' : '';
+        }
     },
     watch: {
         open (value) {
