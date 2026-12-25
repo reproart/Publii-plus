@@ -12,6 +12,13 @@ const { createService, sanitizeConfig } = require('../index');
 
 const schema = fs.readFileSync(path.join(__dirname, '../../../../sql/1.0.0.sql'), 'utf8');
 
+// Publii's modification times are Date.now(): the clock is moved instead of waiting (slow machines hit mocha's limit)
+const realNow = Date.now;
+let shift = 0;
+const later = ms => { shift += ms; Date.now = () => realNow() + shift; };
+
+afterEach(() => { shift = 0; Date.now = realNow; });
+
 /** Fake model: "translates" by prefixing every text with the language code; tags become "<lang>-<name>" */
 function fakeGenerate (to, log = [], { fail = null, merge = false } = {}) {
     return async (system, user, schema, schemaName) => {
@@ -335,7 +342,7 @@ describe('Publii Plus: translations – mirroring posts into language websites',
 
         // translation edited by hand → not overwritten, but the status is still copied
         t.tick(60000);
-        await new Promise(r => setTimeout(r, 1100));
+        later(1100);
         t.data.updatePost('ru', ruB, { text: 'Исправлено вручную' });
         t.data.updatePost('en', b, { text: 'Breathing exercises', status: 'draft' });
         t.data.updatePost('en', b, { status: 'published', flags: ['hidden'] });
@@ -448,7 +455,7 @@ describe('Publii Plus: translations – mirroring posts into language websites',
         assert.equal(t.calls.length, 0);
 
         t.tick(60000);
-        await new Promise(r => setTimeout(r, 1100));
+        later(1100);
         t.data.updatePost('en', a, { text: 'Version two' });
         assert.equal(t.service.status('en').items.find(i => i.sourceId === a).state, 'outdated');
         await t.service.run('en');
@@ -468,7 +475,7 @@ describe('Publii Plus: translations – mirroring posts into language websites',
         t.service.save('ru', { targets: [{ site: 'en' }] });
         assert.deepEqual(t.service.adopt('ru', 'en', pairs(true)), { adopted: 2 });
 
-        await new Promise(r => setTimeout(r, 1100));
+        later(1100);
         t.db('ru').prepare('UPDATE posts SET text = @text WHERE id = @id').run({ text: html('Два', 2), id: a });
         t.db('en').prepare("UPDATE posts SET text = '<p>House, corrected</p>', modified_at = modified_at + 60000 WHERE id = @id").run({ id: enB });
 
