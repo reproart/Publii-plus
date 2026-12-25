@@ -1,26 +1,20 @@
 <template>
-    <div
+    <plus-window
         class="plus-te"
-        role="dialog"
-        aria-label="Theme files">
-        <header class="plus-te-header">
-            <div class="plus-te-title">
-                <strong>Theme files</strong>
-                <span class="plus-te-muted">{{ theme }} · changes are saved as overrides and survive theme updates</span>
-            </div>
-            <div class="plus-te-actions">
-                <p-button
-                    appearance="outline"
-                    :onClick="preview">Preview site</p-button>
-                <p-button
-                    appearance="outline"
-                    :disabled="!overriddenCount"
-                    :onClick="exportDiff">Export changes (.diff)</p-button>
-                <p-button
-                    appearance="clean"
-                    :onClick="close">Close</p-button>
-            </div>
-        </header>
+        title="Theme files"
+        :dirty="dirty"
+        :dirtyText="current ? `Discard the unsaved changes in ${current.path}?` : ''"
+        @close="close">
+        <template slot="subtitle">{{ theme }} · changes are saved as overrides and survive theme updates</template>
+        <template slot="actions">
+            <p-button
+                appearance="outline"
+                :onClick="preview">Preview site</p-button>
+            <p-button
+                appearance="outline"
+                :disabled="!overriddenCount"
+                :onClick="exportDiff">Export changes (.diff)</p-button>
+        </template>
 
         <div class="plus-te-body">
             <aside class="plus-te-tree">
@@ -153,10 +147,12 @@
                 </div>
             </section>
         </div>
-    </div>
+    </plus-window>
 </template>
 
 <script>
+import { ask, plural } from '../../components/ask.js';
+import PlusWindow from '../../components/PlusWindow.vue';
 import PlusCodeEditor from '../../components/PlusCodeEditor.vue';
 import { createDiff } from './diff-client.js';
 
@@ -168,7 +164,7 @@ function clean (error) {
 
 export default {
     name: 'plus-theme-editor',
-    components: { PlusCodeEditor },
+    components: { 'plus-window': PlusWindow, PlusCodeEditor },
     props: ['siteName'],
     data () {
         return {
@@ -223,12 +219,10 @@ export default {
         }
     },
     async mounted () {
-        document.addEventListener('keydown', this.onKey);
         await this.refreshList();
     },
     beforeDestroy () {
         clearTimeout(this.validateTimer);
-        document.removeEventListener('keydown', this.onKey);
     },
     methods: {
         isOpen (dir) {
@@ -268,9 +262,6 @@ export default {
         notify (message, type = 'success') {
             this.$bus.$emit('message-display', { message, type, lifeTime: type === 'success' ? 3 : 6 });
         },
-        onKey (event) {
-            if (event.key === 'Escape' && !this.compare) this.close();
-        },
         async refreshList () {
             try {
                 const out = await this.call('list', this.siteName);
@@ -280,12 +271,12 @@ export default {
                 this.notify(e.message, 'warning');
             }
         },
-        confirmDiscard () {
-            return !this.dirty || window.confirm('Discard unsaved changes in ' + this.current.path + '?');
+        async confirmDiscard () {
+            return !this.dirty || ask(this, `Discard the unsaved changes in ${this.current.path}?`, { ok: 'Discard', danger: true });
         },
         async open (rel) {
             if (this.current && this.current.path === rel) return;
-            if (!this.confirmDiscard()) return;
+            if (!await this.confirmDiscard()) return;
 
             try {
                 const file = await this.call('read', this.siteName, rel);
@@ -327,7 +318,7 @@ export default {
             const isNew = this.current.original === null;
             const question = isNew ? `Delete ${this.current.path}?` : `Revert ${this.current.path} to the theme's original? Your changes in this file will be lost.`;
 
-            if (!window.confirm(question)) return;
+            if (!await ask(this, question, { ok: isNew ? 'Delete' : 'Revert', danger: true })) return;
 
             try {
                 await this.call('revert', this.siteName, this.current.path);
@@ -360,7 +351,7 @@ export default {
         async createFile () {
             const rel = this.newPath.trim();
 
-            if (!rel || !this.confirmDiscard()) return;
+            if (!rel || !await this.confirmDiscard()) return;
 
             try {
                 await this.call('create', this.siteName, rel);
@@ -376,7 +367,7 @@ export default {
             try {
                 const out = await this.call('export-diff', this.siteName);
 
-                if (out.ok) this.notify(`Exported ${out.files} file(s) to ${out.filePath}`);
+                if (out.ok) this.notify(`Exported ${plural(out.files, 'file')} to ${out.filePath}`);
                 else if (!out.canceled) this.notify(out.message, 'warning');
             } catch (e) {
                 this.notify(e.message, 'warning');
@@ -387,14 +378,12 @@ export default {
 
             this.$nextTick(() => this.$refs.editor && this.$refs.editor.jumpToLine(line));
         },
-        preview () {
-            if (this.dirty && !window.confirm('The current file has unsaved changes. Preview without them?')) return;
+        async preview () {
+            if (this.dirty && !await ask(this, 'The current file has unsaved changes. Preview without them?', { ok: 'Preview' })) return;
 
             this.$bus.$emit('app-menu-preview');
         },
         close () {
-            if (!this.confirmDiscard()) return;
-
             this.$emit('close');
         }
     }
@@ -402,16 +391,6 @@ export default {
 </script>
 
 <style>
-.plus-te {
-    background: var(--bg-primary);
-    display: flex;
-    flex-direction: column;
-    inset: var(--topbar-height) 0 0 0;
-    position: fixed;
-    z-index: var(--layer-overlay);
-}
-
-.plus-te-header,
 .plus-te-toolbar {
     align-items: center;
     border-bottom: 1px solid var(--color-border-subtle);
@@ -419,15 +398,6 @@ export default {
     gap: var(--space-4);
     justify-content: space-between;
     padding: var(--space-3) var(--space-4);
-}
-
-.plus-te-header {
-    padding-left: var(--space-4);
-}
-
-.plus-te-title {
-    display: flex;
-    flex-direction: column;
 }
 
 .plus-te-actions {

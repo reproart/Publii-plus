@@ -18,6 +18,7 @@
 </template>
 
 <script>
+import { plural, progressText } from '../../components/ask.js';
 import WpImport from './WpImport.vue';
 
 export default {
@@ -34,12 +35,16 @@ export default {
         summary () {
             const s = this.status;
 
+            if (s && s.running) return `Importing ${progressText(s.running.done, s.running.total, s.running.startedAt)}…`;
             if (!s || !s.last) return '';
-            return `Last import ${new Date(s.last.at).toLocaleDateString()}: ${s.imported} items.`;
+            return `Last import ${new Date(s.last.at).toLocaleDateString()}: ${plural(s.imported, 'item')}.`;
         }
     },
     mounted () {
         this.load();
+    },
+    beforeDestroy () {
+        clearTimeout(this.timer);
     },
     methods: {
         async load () {
@@ -48,6 +53,9 @@ export default {
             } catch (e) {
                 this.status = null;
             }
+
+            clearTimeout(this.timer);
+            if (this.status && this.status.running && !this.open) this.timer = setTimeout(() => this.load(), 2000);
         },
         closed () {
             this.open = false;

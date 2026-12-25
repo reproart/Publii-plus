@@ -18,6 +18,7 @@
 </template>
 
 <script>
+import { plural } from '../../components/ask.js';
 import ContentInbox from './ContentInbox.vue';
 
 export default {
@@ -36,7 +37,7 @@ export default {
 
             const c = this.status.config;
             const on = c.enabled ? `Automatic: every ${c.intervalMinutes} min.` : 'Automatic import is off.';
-            return `${on} ${this.status.imported} imported post(s).`;
+            return this.status.imported ? `${on} ${plural(this.status.imported, 'imported post')}.` : on;
         }
     },
     mounted () {

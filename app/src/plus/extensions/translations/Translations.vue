@@ -1,29 +1,27 @@
 <template>
-    <div
+    <plus-window
         class="plus-tr"
-        role="dialog"
-        aria-label="Translations">
-        <header class="plus-tr-header">
-            <div class="plus-tr-title">
-                <strong>Translations</strong>
-                <span class="plus-tr-muted">{{ siteLabel }}<template v-if="status && status.languageName"> · {{ status.languageName }}</template> · posts are translated into language websites</span>
-            </div>
-            <div class="plus-tr-actions">
-                <p-button
-                    v-if="!status || !status.translationOf"
-                    :loading="busy === 'run' || (status && status.running)"
-                    :disabled="!!busy || dirty || !hasTargets || (status && status.running)"
-                    :onClick="run">Translate now</p-button>
-                <p-button
-                    appearance="clean"
-                    :onClick="() => $emit('close')">Close</p-button>
-            </div>
-        </header>
+        title="Translations"
+        :dirty="dirty"
+        @close="$emit('close')">
+        <template slot="subtitle">{{ siteLabel }}<template v-if="status && status.languageName"> · {{ status.languageName }}</template> · posts are translated into language websites</template>
+        <template slot="actions">
+            <p-button
+                v-if="status && status.running"
+                appearance="outline"
+                :disabled="stopping"
+                :onClick="stop">{{ stopping ? 'Stopping…' : 'Stop' }}</p-button>
+            <p-button
+                v-else-if="!status || !status.translationOf"
+                :disabled="!!busy || dirty || !hasTargets"
+                :title="dirty ? 'Save the settings first' : ''"
+                :onClick="run">Translate now{{ todo ? ` (${todo})` : '' }}</p-button>
+        </template>
 
         <div
             v-if="status && status.translationOf"
             class="plus-tr-body plus-tr-single">
-            <p>This website receives translations from <strong>{{ status.translationOf }}</strong>. Open that website to change the settings or to translate posts.</p>
+            <p>This website receives translations from <strong>{{ siteName(status.translationOf) }}</strong>. Open that website to change the settings or to translate posts.</p>
             <p class="plus-tr-muted">Translated posts can be edited here – they are not overwritten unless you choose "Overwrite" on the main website. Render and sync this website as usual to publish the translations.</p>
         </div>
 
@@ -34,7 +32,7 @@
                 <h3>Language websites</h3>
                 <p
                     v-if="status && !status.language"
-                    class="plus-tr-warning">Set the language of this website first (Site settings → Language).</p>
+                    class="plus-window-note">Set the language of this website first (Site settings → Language).</p>
                 <p
                     v-if="status && !status.websites.length"
                     class="plus-tr-muted">Create one Publii website per language (with its language set in Site settings), then choose them here.</p>
@@ -49,7 +47,7 @@
                             :checked="isTarget(w.site)"
                             :disabled="!!unavailable(w) && !isTarget(w.site)"
                             @change="toggleTarget(w.site, $event.target.checked)">
-                        {{ w.name }} <span class="plus-tr-muted">({{ w.site }}) · {{ w.languageName || 'no language set' }}</span></label>
+                        {{ w.name }} <span class="plus-tr-muted">· {{ w.languageName || 'no language set' }}</span></label>
                     <span
                         v-if="unavailable(w)"
                         class="plus-tr-muted plus-tr-indent">{{ unavailable(w) }}</span>
@@ -59,7 +57,7 @@
                         <textarea
                             v-model="target(w.site).glossary"
                             rows="3"
-                            placeholder="cardiology = кардиология&#10;Keep product names in English. Address readers formally." /></label>
+                            :placeholder="glossaryHint" /></label>
                 </div>
 
                 <h3>AI model</h3>
@@ -72,8 +70,10 @@
                             :value="p.id">{{ p.name }}{{ p.model ? ' – ' + p.model : '' }}</option>
                     </select></label>
                 <p
-                    v-if="!providers.length"
-                    class="plus-tr-warning">Add an AI provider in Settings → AI providers.</p>
+                    v-if="providersLoaded && !providers.length"
+                    class="plus-window-note">Translations need an AI provider. <a
+                        href="#"
+                        @click.prevent="$router.push('/app-settings')">Add one in the settings</a></p>
 
                 <h3>Schedule</h3>
                 <label class="plus-tr-check"><input
@@ -111,7 +111,7 @@
                     <ul>
                         <li>Every published post gets a translated copy in each language website: with the same slug (/en/cardiology/ → /ru/cardiology/), date, featured image, images and flags. It is published right away.</li>
                         <li>Tags are translated once per language and keep the slug of the original tag. Links between posts point to the translated posts.</li>
-                        <li>When a post changes, it is translated again; status, slug and date changes are copied without a new translation. Drafts are not translated.</li>
+                        <li>When a post changes, only the changed paragraphs are translated again; new or moved photos need no translation. Status, slug and date changes are copied. Drafts are not translated.</li>
                         <li>A translation edited in the language website is not overwritten – use "Overwrite" when you want the new translation. A post that already exists there with the same slug is kept as the translation.</li>
                         <li>Nothing is published by itself: render and sync each language website when you are ready (switch to it in the websites list).</li>
                     </ul>
@@ -121,9 +121,15 @@
             <section class="plus-tr-results">
                 <div
                     v-if="status && status.running && status.progress"
-                    class="msg msg-small msg-info">
-                    Translating “{{ status.progress.title }}” into {{ status.progress.target }}<template v-if="status.progress.pieces"> ({{ status.progress.pieces }})</template> –
-                    {{ status.progress.done + 1 }} of {{ status.progress.total }}…
+                    class="plus-window-progress"
+                    role="status">
+                    <strong>{{ stopping ? 'Stopping after the current post…' : 'Translating ' + progress }}</strong>
+                    <progress
+                        :max="status.progress.total || 1"
+                        :value="status.progress.done" />
+                    <span class="plus-window-muted">
+                        <template v-if="status.progress.title">“{{ status.progress.title }}” → {{ siteName(status.progress.target) }}<template v-if="status.progress.pieces"> ({{ status.progress.pieces }})</template>. </template>You can close this window – the translation goes on while Publii Plus is open.
+                    </span>
                 </div>
                 <div
                     v-if="error || (status && status.planError)"
@@ -134,7 +140,7 @@
                         <span
                             v-for="t in savedTargets"
                             :key="t">
-                            <strong>{{ t }}</strong>: {{ countsText(t) }}</span>
+                            <strong>{{ siteName(t) }}</strong>: {{ countsText(t) }}</span>
                     </div>
                     <label class="plus-tr-check"><input
                         v-model="attentionOnly"
@@ -145,7 +151,7 @@
                                 <th>Post</th>
                                 <th
                                     v-for="t in savedTargets"
-                                    :key="t">{{ t }}</th>
+                                    :key="t">{{ siteName(t) }}</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -163,7 +169,7 @@
                                         <span
                                             v-if="post.cells[t].unresolved"
                                             class="plus-tr-muted"
-                                            title="Links to posts or pages that do not exist in this website yet"> · {{ post.cells[t].unresolved }} link(s) waiting</span>
+                                            title="Links to posts or pages that do not exist in this website yet"> · {{ plural(post.cells[t].unresolved, 'link') }} waiting</span>
                                         <a
                                             v-if="canOverwrite(post.cells[t])"
                                             href="#"
@@ -205,17 +211,17 @@
                     </div>
                     <div
                         v-if="entry.error"
-                        class="plus-tr-warning">{{ entry.error }}</div>
+                        class="plus-window-note">{{ entry.error }}</div>
                     <ul
                         v-if="entry.items && entry.items.length"
                         class="plus-tr-items">
                         <li
                             v-for="(item, j) in entry.items"
                             :key="j">
-                            {{ actionLabel(item.action) }} “{{ item.title }}” → {{ item.target }}
+                            {{ actionLabel(item.action) }} “{{ item.title }}” → {{ siteName(item.target) }}
                             <span
                                 v-if="item.error"
-                                class="plus-tr-warning">– {{ item.error }}</span>
+                                class="plus-window-note">– {{ item.error }}</span>
                             <span
                                 v-else-if="item.note"
                                 class="plus-tr-muted">– {{ item.note }}</span>
@@ -224,10 +230,12 @@
                 </div>
             </section>
         </div>
-    </div>
+    </plus-window>
 </template>
 
 <script>
+import PlusWindow from '../../components/PlusWindow.vue';
+import { ask, plural, progressText } from '../../components/ask.js';
 import { stateLabel, stateTone, entrySummary, triggerLabel } from './labels.js';
 
 const EXT = 'translations';
@@ -239,6 +247,7 @@ function clean (error) {
 
 export default {
     name: 'plus-translations',
+    components: { 'plus-window': PlusWindow },
     data () {
         return {
             status: null,
@@ -248,6 +257,9 @@ export default {
             busy: '',
             error: '',
             attentionOnly: false,
+            stopping: false,
+            providersLoaded: false,
+            glossaryHint: 'villa = вилла\nKeep company names in English. Address readers formally.',
             timer: null
         };
     },
@@ -262,6 +274,14 @@ export default {
         },
         dirty () {
             return JSON.stringify(this.pick(this.form)) !== this.saved;
+        },
+        /** Posts the button would translate */
+        todo () {
+            return this.status ? this.status.items.filter(i => i.action === 'create' || i.action === 'update').length : 0;
+        },
+        progress () {
+            const p = this.status.progress;
+            return progressText(p.done, p.total, p.startedAt);
         },
         hasTargets () {
             return this.savedTargets.length > 0;
@@ -314,6 +334,7 @@ export default {
             try {
                 const status = await this.call('status', this.site);
                 this.status = status;
+                if (!status.running) this.stopping = false;
 
                 if (resetForm) {
                     this.form = JSON.parse(JSON.stringify(status.config));
@@ -329,7 +350,18 @@ export default {
                 this.providers = data.providers || [];
             } catch (e) {
                 this.providers = [];
+            } finally {
+                this.providersLoaded = true;
             }
+        },
+        plural,
+        siteName (site) {
+            const s = (this.$store.state.sites || {})[site];
+            return (s && s.displayName) || site;
+        },
+        stop () {
+            this.stopping = true;
+            this.call('cancel', this.site).catch(() => {});
         },
         isTarget (site) {
             return this.form.targets.some(t => t.site === site);
@@ -366,6 +398,9 @@ export default {
             await this.action('run', () => this.call('run', this.site));
         },
         async overwrite (item) {
+            // "Retry" repeats a failed translation; "Overwrite" replaces a text somebody wrote or corrected
+            if (!item.error && !await ask(this, `Replace the translation of “${item.title}” in ${this.siteName(item.target)} with a new one? The text there was ${item.state === 'edited' ? 'edited by hand' : 'made by hand'} and will be lost.`, { ok: 'Overwrite', danger: true })) return;
+
             await this.action('run', () => this.call('overwrite', this.site, item.sourceId, item.target));
         },
         async forget (item) {
@@ -381,7 +416,9 @@ export default {
             this.busy = name;
             this.error = '';
 
-            const poll = setInterval(() => this.load(false), 2000);
+            const poll = setInterval(() => this.load(false), 1000);
+
+            setTimeout(() => this.load(false), 150);
 
             try {
                 const entry = await fn();
@@ -425,28 +462,6 @@ export default {
 </script>
 
 <style>
-.plus-tr {
-    background: var(--bg-primary);
-    display: flex;
-    flex-direction: column;
-    inset: var(--topbar-height) 0 0 0;
-    position: fixed;
-    z-index: var(--layer-overlay);
-}
-
-.plus-tr-header {
-    align-items: center;
-    border-bottom: 1px solid var(--color-border-subtle);
-    display: flex;
-    gap: var(--space-4);
-    justify-content: space-between;
-    padding: var(--space-3) var(--space-4);
-}
-
-.plus-tr-title {
-    display: flex;
-    flex-direction: column;
-}
 
 .plus-tr-actions {
     align-items: center;
@@ -457,11 +472,6 @@ export default {
 
 .plus-tr-muted {
     color: var(--color-text-muted);
-    font-size: var(--font-size-ui-sm);
-}
-
-.plus-tr-warning {
-    color: var(--color-warning);
     font-size: var(--font-size-ui-sm);
 }
 
@@ -483,7 +493,7 @@ export default {
     flex-direction: column;
     gap: var(--space-2);
     overflow-y: auto;
-    padding: var(--space-4);
+    padding: var(--space-6);
 }
 
 .plus-tr-settings {
@@ -494,11 +504,6 @@ export default {
 .plus-tr-results {
     flex: 1;
     min-width: 0;
-}
-
-.plus-tr h3 {
-    font-size: var(--font-size-ui-md);
-    margin: var(--space-3) 0 var(--space-1);
 }
 
 .plus-tr-site {

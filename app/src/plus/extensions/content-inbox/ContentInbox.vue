@@ -1,28 +1,21 @@
 <template>
-    <div
+    <plus-window
         class="plus-inbox"
-        role="dialog"
-        aria-label="Content inbox">
-        <header class="plus-inbox-header">
-            <div class="plus-inbox-title">
-                <strong>Content inbox</strong>
-                <span class="plus-inbox-muted">{{ siteLabel }} · Markdown files become posts</span>
-            </div>
-            <div class="plus-inbox-actions">
-                <p-button
-                    appearance="outline"
-                    :loading="busy === 'check'"
-                    :disabled="!!busy || dirty"
-                    :onClick="check">Check now</p-button>
-                <p-button
-                    :loading="busy === 'run'"
-                    :disabled="!!busy || dirty"
-                    :onClick="run">Import{{ form.autoSync ? ' and sync' : '' }}</p-button>
-                <p-button
-                    appearance="clean"
-                    :onClick="() => $emit('close')">Close</p-button>
-            </div>
-        </header>
+        title="Content inbox"
+        :dirty="dirty"
+        @close="$emit('close')">
+        <template slot="subtitle">{{ siteLabel }} · Markdown files become posts</template>
+        <template slot="actions">
+            <p-button
+                appearance="outline"
+                :loading="busy === 'check'"
+                :disabled="!!busy || dirty"
+                :onClick="check">Check now</p-button>
+            <p-button
+                :loading="busy === 'run'"
+                :disabled="!!busy || dirty"
+                :onClick="run">Import{{ form.autoSync ? ' and sync' : '' }}</p-button>
+        </template>
 
         <div class="plus-inbox-body">
             <section class="plus-inbox-settings">
@@ -90,7 +83,7 @@
                     type="checkbox"> Render and sync the website after an import</label>
                 <p
                     v-if="form.autoSync && status && status.canPublish"
-                    class="plus-inbox-warning">Automatic sync is not possible: {{ status.canPublish }}.</p>
+                    class="plus-window-note">Automatic sync is not possible: {{ status.canPublish }}.</p>
                 <label class="plus-inbox-field">When a file is removed from the inbox
                     <select v-model="form.onDelete">
                         <option value="keep">Keep the post</option>
@@ -147,7 +140,7 @@ Text in **Markdown**. Images: ![Chart](images/chart.png)</pre>
                     <h3>Next import</h3>
                     <p
                         v-if="!previewItems.length"
-                        class="plus-inbox-muted">Nothing new – {{ unchangedCount }} file(s) already imported and unchanged.</p>
+                        class="plus-inbox-muted">Nothing new – {{ plural(unchangedCount, 'file') }} already imported and unchanged.</p>
                     <table
                         v-else
                         class="plus-inbox-table">
@@ -180,7 +173,7 @@ Text in **Markdown**. Images: ![Chart](images/chart.png)</pre>
                     </div>
                     <div
                         v-if="entry.error || entry.syncError"
-                        class="plus-inbox-warning">{{ entry.error || ('Sync: ' + entry.syncError) }}</div>
+                        class="plus-window-note">{{ entry.error || ('Sync: ' + entry.syncError) }}</div>
                     <ul
                         v-if="entry.items.length"
                         class="plus-inbox-items">
@@ -197,10 +190,12 @@ Text in **Markdown**. Images: ![Chart](images/chart.png)</pre>
                 </div>
             </section>
         </div>
-    </div>
+    </plus-window>
 </template>
 
 <script>
+import { plural } from '../../components/ask.js';
+import PlusWindow from '../../components/PlusWindow.vue';
 const EXT = 'content-inbox';
 
 function clean (error) {
@@ -211,6 +206,7 @@ const FIELDS = ['enabled', 'source', 'repo', 'branch', 'folder', 'dir', 'default
 
 export default {
     name: 'plus-content-inbox',
+    components: { 'plus-window': PlusWindow },
     data () {
         return {
             status: null,
@@ -262,6 +258,7 @@ export default {
             for (const key of FIELDS) out[key] = form[key];
             return out;
         },
+        plural,
         async load (resetForm) {
             try {
                 const previous = this.status ? this.status.revision : null;
@@ -356,8 +353,8 @@ export default {
             if (entry.created) parts.push(`${entry.created} new`);
             if (entry.updated) parts.push(`${entry.updated} updated`);
             if (entry.unpublished) parts.push(`${entry.unpublished} to draft`);
-            if (entry.conflicts) parts.push(`${entry.conflicts} conflict(s)`);
-            if (entry.errors) parts.push(`${entry.errors} error(s)`);
+            if (entry.conflicts) parts.push(plural(entry.conflicts, 'conflict'));
+            if (entry.errors) parts.push(plural(entry.errors, 'error'));
             if (entry.synced) parts.push('synced');
             return parts.length ? parts.join(', ') : (entry.error ? 'failed' : 'nothing new');
         }
@@ -366,28 +363,6 @@ export default {
 </script>
 
 <style>
-.plus-inbox {
-    background: var(--bg-primary);
-    display: flex;
-    flex-direction: column;
-    inset: var(--topbar-height) 0 0 0;
-    position: fixed;
-    z-index: var(--layer-overlay);
-}
-
-.plus-inbox-header {
-    align-items: center;
-    border-bottom: 1px solid var(--color-border-subtle);
-    display: flex;
-    gap: var(--space-4);
-    justify-content: space-between;
-    padding: var(--space-3) var(--space-4);
-}
-
-.plus-inbox-title {
-    display: flex;
-    flex-direction: column;
-}
 
 .plus-inbox-actions {
     align-items: center;
@@ -398,11 +373,6 @@ export default {
 
 .plus-inbox-muted {
     color: var(--color-text-muted);
-    font-size: var(--font-size-ui-sm);
-}
-
-.plus-inbox-warning {
-    color: var(--color-warning);
     font-size: var(--font-size-ui-sm);
 }
 
@@ -418,7 +388,7 @@ export default {
     flex-direction: column;
     gap: var(--space-2);
     overflow-y: auto;
-    padding: var(--space-4);
+    padding: var(--space-6);
 }
 
 .plus-inbox-settings {
@@ -429,11 +399,6 @@ export default {
 .plus-inbox-results {
     flex: 1;
     min-width: 0;
-}
-
-.plus-inbox h3 {
-    font-size: var(--font-size-ui-md);
-    margin: var(--space-3) 0 var(--space-1);
 }
 
 .plus-inbox-field {

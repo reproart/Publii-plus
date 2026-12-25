@@ -1,41 +1,33 @@
 <template>
-    <div
+    <plus-window
         class="plus-check"
-        role="dialog"
-        aria-label="Site check">
-        <header class="plus-check-header">
-            <div class="plus-check-title">
-                <strong>Site check</strong>
-                <span class="plus-check-muted">{{ site }} · what will be published: links, images, SEO, page weight</span>
-            </div>
-            <div class="plus-check-actions">
-                <label class="plus-check-option">
-                    <input
-                        v-model="external"
-                        type="checkbox"
-                        :disabled="running"> External links
-                </label>
-                <p-button
-                    v-if="!running"
-                    :onClick="() => run(true)">Check site</p-button>
-                <p-button
-                    v-if="!running && report"
-                    appearance="outline"
-                    title="Check the last rendered version without rendering again"
-                    :onClick="() => run(false)">Check last render</p-button>
-                <p-button
-                    v-if="running"
-                    appearance="outline"
-                    :onClick="cancel">Cancel</p-button>
-                <p-button
-                    v-if="report && !running"
-                    appearance="clean"
-                    :onClick="copy">{{ copied ? 'Copied' : 'Copy report' }}</p-button>
-                <p-button
-                    appearance="clean"
-                    :onClick="() => $emit('close')">Close</p-button>
-            </div>
-        </header>
+        title="Site check"
+        @close="$emit('close')">
+        <template slot="subtitle">{{ siteLabel }} · what will be published: links, images, SEO, page weight</template>
+        <template slot="actions">
+            <label class="plus-check-option">
+                <input
+                    v-model="external"
+                    type="checkbox"
+                    :disabled="running"> External links
+            </label>
+            <p-button
+                v-if="!running && (report || error)"
+                :onClick="() => run(true)">Check again</p-button>
+            <p-button
+                v-if="!running && report"
+                appearance="outline"
+                title="Check the last rendered version without rendering again"
+                :onClick="() => run(false)">Check last render</p-button>
+            <p-button
+                v-if="running"
+                appearance="outline"
+                :onClick="cancel">Cancel</p-button>
+            <p-button
+                v-if="report && !running"
+                appearance="clean"
+                :onClick="copy">{{ copied ? 'Copied' : 'Copy report' }}</p-button>
+        </template>
 
         <div class="plus-check-body">
             <div
@@ -60,6 +52,7 @@
                     headings, indexing (noindex, robots.txt, canonical) and insecure resources. With "External links" every
                     link to other websites is opened as well (takes longer). Nothing is published.
                 </p>
+                <p-button :onClick="() => run(true)">Check site</p-button>
             </div>
 
             <template v-if="report">
@@ -112,50 +105,60 @@
                     </div>
                     <ul class="plus-check-list">
                         <li
-                            v-for="(issue, i) in group.items.slice(0, group.limit)"
-                            :key="i"
+                            v-for="entry in group.pages.slice(0, group.limit)"
+                            :key="entry.key"
                             class="plus-check-item">
                             <div class="plus-check-where">
                                 <a
-                                    v-if="issue.page && pageUrl(issue.page)"
+                                    v-if="entry.page && pageUrl(entry.page)"
                                     href="#"
                                     class="plus-check-page"
                                     title="Open on the website"
-                                    @click.prevent="open(pageUrl(issue.page))">{{ issue.item ? issue.item.title : issue.page }}</a>
+                                    @click.prevent="open(pageUrl(entry.page))">{{ entry.item ? entry.item.title : entry.page }}</a>
                                 <span
                                     v-else
-                                    class="plus-check-page">{{ issue.item ? issue.item.title : (issue.page || 'Whole website') }}</span>
+                                    class="plus-check-page">{{ entry.item ? entry.item.title : (entry.page || 'Whole website') }}</span>
                                 <span
-                                    v-if="issue.item"
-                                    class="plus-check-muted">{{ issue.page }}</span>
+                                    v-if="entry.item"
+                                    class="plus-check-muted">{{ entry.page }}</span>
                                 <p-button
-                                    v-if="issue.item"
+                                    v-if="entry.item"
                                     appearance="outline"
                                     size="small"
-                                    :onClick="() => edit(issue.item)">Edit</p-button>
+                                    :onClick="() => edit(entry.item)">Edit</p-button>
                             </div>
                             <div
-                                v-if="issue.target"
-                                class="plus-check-target">
-                                <a
-                                    v-if="/^https?:/.test(issue.target)"
-                                    href="#"
-                                    @click.prevent="open(issue.target)">{{ issue.target }}</a>
-                                <span v-else>{{ issue.target }}</span>
-                                <span
-                                    v-if="issue.text"
-                                    class="plus-check-muted"> – “{{ issue.text }}”</span>
+                                v-for="(issue, i) in entry.issues.slice(0, isExpanded(group, entry) ? undefined : 3)"
+                                :key="i"
+                                class="plus-check-issue">
+                                <div
+                                    v-if="issue.target"
+                                    class="plus-check-target">
+                                    <a
+                                        v-if="/^https?:/.test(issue.target)"
+                                        href="#"
+                                        @click.prevent="open(issue.target)">{{ issue.target }}</a>
+                                    <span v-else>{{ issue.target }}</span>
+                                    <span
+                                        v-if="issue.text"
+                                        class="plus-check-muted"> – “{{ issue.text }}”</span>
+                                </div>
+                                <div
+                                    v-if="issue.detail && (!i || issue.detail !== entry.issues[i - 1].detail)"
+                                    class="plus-check-muted">{{ issue.detail }}</div>
                             </div>
-                            <div
-                                v-if="issue.detail"
-                                class="plus-check-muted">{{ issue.detail }}</div>
+                            <button
+                                v-if="entry.issues.length > 3"
+                                type="button"
+                                class="plus-check-more"
+                                @click="$set(expanded, group.check + entry.key, !isExpanded(group, entry))">{{ isExpanded(group, entry) ? 'Show less' : `${entry.issues.length - 3} more on this page` }}</button>
                         </li>
                     </ul>
                     <p-button
-                        v-if="group.items.length > group.limit"
+                        v-if="group.pages.length > group.limit"
                         appearance="clean"
                         size="small"
-                        :onClick="() => more(group.check)">Show {{ Math.min(100, group.items.length - group.limit) }} more</p-button>
+                        :onClick="() => more(group.check)">Show {{ plural(Math.min(100, group.pages.length - group.limit), 'more page') }}</p-button>
                 </details>
 
                 <p
@@ -167,10 +170,12 @@
         <plus-alt-texts
             v-if="altOpen"
             @close="altClosed" />
-    </div>
+    </plus-window>
 </template>
 
 <script>
+import { plural } from '../../components/ask.js';
+import PlusWindow from '../../components/PlusWindow.vue';
 import { CHECKS, SEVERITY, ago, reportMarkdown } from './labels.js';
 import AltTexts from '../ai-assistant/AltTexts.vue';
 
@@ -178,7 +183,7 @@ const ORDER = { error: 0, warning: 1, notice: 2 };
 
 export default {
     name: 'plus-site-check',
-    components: { 'plus-alt-texts': AltTexts },
+    components: { 'plus-window': PlusWindow, 'plus-alt-texts': AltTexts },
     props: {
         autoRun: { type: Boolean, default: false }
     },
@@ -192,6 +197,7 @@ export default {
             shown: { error: true, warning: true, notice: true },
             query: '',
             limits: {},
+            expanded: {},
             copied: false,
             altOpen: false,
             timer: null
@@ -201,6 +207,10 @@ export default {
         site () {
             const s = this.$store.state.currentSite;
             return s && s.config ? s.config.name : '';
+        },
+        siteLabel () {
+            const s = this.$store.state.currentSite;
+            return s && s.config ? (s.config.displayName || s.config.name) : '';
         },
         severities () {
             return SEVERITY;
@@ -217,10 +227,18 @@ export default {
 
                 if (!map.has(issue.check)) {
                     const info = CHECKS[issue.check] || { title: issue.check, help: '' };
-                    map.set(issue.check, { check: issue.check, severity: issue.severity, title: info.title, help: info.help, items: [], limit: this.limits[issue.check] || 25 });
+                    map.set(issue.check, { check: issue.check, severity: issue.severity, title: info.title, help: info.help, items: [], pages: [], limit: this.limits[issue.check] || 25 });
                 }
 
-                map.get(issue.check).items.push(issue);
+                const group = map.get(issue.check);
+                const key = issue.page || '';
+                let entry = group.pages[group.pages.length - 1];
+
+                if (!entry || entry.key !== key) entry = group.pages.find(p => p.key === key);
+                if (!entry) group.pages.push(entry = { key, page: issue.page, item: issue.item, issues: [] });
+
+                entry.issues.push(issue);
+                group.items.push(issue);
             }
 
             return [...map.values()].sort((a, b) => ORDER[a.severity] - ORDER[b.severity]);
@@ -292,6 +310,10 @@ export default {
         cancel () {
             this.$plus.invoke('site-check', 'cancel', this.site);
         },
+        plural,
+        isExpanded (group, entry) {
+            return !!this.expanded[group.check + entry.key];
+        },
         more (check) {
             this.$set(this.limits, check, (this.limits[check] || 25) + 100);
         },
@@ -316,7 +338,7 @@ export default {
         },
         async copy () {
             try {
-                await navigator.clipboard.writeText(reportMarkdown(this.report, this.site));
+                await navigator.clipboard.writeText(reportMarkdown(this.report, this.siteLabel));
                 this.copied = true;
                 setTimeout(() => { this.copied = false; }, 2000);
             } catch (e) {
@@ -328,28 +350,6 @@ export default {
 </script>
 
 <style>
-.plus-check {
-    background: var(--bg-primary);
-    display: flex;
-    flex-direction: column;
-    inset: var(--topbar-height) 0 0 0;
-    position: fixed;
-    z-index: var(--layer-overlay);
-}
-
-.plus-check-header {
-    align-items: center;
-    border-bottom: 1px solid var(--color-border-subtle);
-    display: flex;
-    gap: var(--space-4);
-    justify-content: space-between;
-    padding: var(--space-3) var(--space-4);
-}
-
-.plus-check-title {
-    display: flex;
-    flex-direction: column;
-}
 
 .plus-check-actions,
 .plus-check-filters {
@@ -376,7 +376,7 @@ export default {
     gap: var(--space-3);
     min-height: 0;
     overflow-y: auto;
-    padding: var(--space-4);
+    padding: var(--space-6);
 }
 
 .plus-check-empty {
@@ -511,6 +511,17 @@ export default {
 
 .plus-check-page {
     font-weight: var(--font-weight-semibold);
+}
+
+.plus-check-more {
+    align-self: flex-start;
+    background: none;
+    border: none;
+    color: var(--color-primary);
+    cursor: pointer;
+    font: inherit;
+    font-size: var(--font-size-ui-sm);
+    padding: 0;
 }
 
 .plus-check-group-action {

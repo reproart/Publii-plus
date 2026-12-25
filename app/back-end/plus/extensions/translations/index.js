@@ -122,7 +122,7 @@ function createService ({ appDir, engine, sites = () => ({}), makeGenerate, tran
         const c = config(site);
         const targets = existingTargets(c);
         const entry = { at: now(), trigger, created: 0, updated: 0, meta: 0, linked: 0, unpublished: 0, errors: 0, links: 0, items: [], usage: { input: 0, output: 0 }, error: '' };
-        const progress = { done: 0, total: 0, title: '', target: '', pieces: '' };
+        const progress = { done: 0, total: 0, title: '', target: '', pieces: '', startedAt: now(), stopping: false };
 
         running.set(site, progress);
 
@@ -179,6 +179,12 @@ function createService ({ appDir, engine, sites = () => ({}), makeGenerate, tran
             const generators = {};
 
             for (const item of translations) {
+                // stopped by the user: the post being translated is finished, the rest waits for the next run
+                if (progress.stopping) {
+                    entry.stopped = true;
+                    break;
+                }
+
                 const post = byId.get(item.sourceId);
                 const key = item.sourceId + '>' + item.target;
                 const target = targets.find(t => t.site === item.target);
@@ -238,7 +244,7 @@ function createService ({ appDir, engine, sites = () => ({}), makeGenerate, tran
                 } catch (e) { /* the next run tries again */ }
             }
 
-            entry.remaining = Math.max(0, items.filter(i => i.action === 'create' || i.action === 'update').length - translations.length);
+            entry.remaining = Math.max(0, items.filter(i => i.action === 'create' || i.action === 'update').length - progress.done);
         } catch (e) {
             entry.error = e.message;
         } finally {
@@ -352,6 +358,13 @@ function createService ({ appDir, engine, sites = () => ({}), makeGenerate, tran
             return this.status(site);
         },
         run,
+        /** Stop after the post being translated */
+        cancel (site) {
+            const progress = running.get(safeSite(site));
+
+            if (progress) progress.stopping = true;
+            return !!progress;
+        },
         /** Translate again even when the translation was changed in the target website (or linked) */
         overwrite (site, sourceId, target) {
             return run(site, { trigger: 'manual', only: [{ sourceId: Number(sourceId), target }], force: true, limit: 1 });

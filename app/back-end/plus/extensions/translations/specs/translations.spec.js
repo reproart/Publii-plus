@@ -502,4 +502,18 @@ describe('Publii Plus: translations – mirroring posts into language websites',
         await t.service.overwrite('ru', a, 'en');
         assert.match(t.data.readPost('en', enA).text, /\[en\] Раз/);
     });
+
+    it('stops after the current post on request; the rest waits for the next run', async () => {
+        const t = setup();
+        for (let i = 1; i <= 3; i++) t.post('en', { title: `Post ${i}`, slug: `post-${i}`, text: `Text ${i}` });
+        t.service.save('en', { targets: [{ site: 'ru' }] });
+        assert.equal(t.service.cancel('en'), false);
+
+        t.setOptions({ fail: () => { t.service.cancel('en'); return false; } });
+        const entry = await t.service.run('en');
+        assert.deepEqual([entry.stopped, entry.created, entry.remaining, entry.errors], [true, 1, 2, 0]);
+
+        t.setOptions({});
+        assert.equal((await t.service.run('en')).created, 2);
+    });
 });

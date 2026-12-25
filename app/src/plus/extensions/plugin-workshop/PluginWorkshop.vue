@@ -1,26 +1,20 @@
 <template>
-    <div
+    <plus-window
         class="plus-ws"
-        role="dialog"
-        aria-label="Plugin workshop">
-        <header class="plus-ws-header">
-            <div class="plus-ws-title">
-                <strong>Plugin workshop</strong>
-                <span class="plus-ws-muted">Your copies and new plugins · edits are used by the next render, no restart needed</span>
-            </div>
-            <div class="plus-ws-actions">
-                <label class="plus-ws-muted"><input
-                    type="checkbox"
-                    :checked="hookLog.enabled"
-                    @change="setHookLog($event.target.checked)"> Record hook log</label>
-                <p-button
-                    :appearance="view === 'log' ? 'default' : 'outline'"
-                    :onClick="showLog">Hook log</p-button>
-                <p-button
-                    appearance="clean"
-                    :onClick="close">Close</p-button>
-            </div>
-        </header>
+        title="Plugin workshop"
+        :dirty="dirty"
+        :dirtyText="current ? `Discard the unsaved changes in ${current.path}?` : ''"
+        @close="close">
+        <template slot="subtitle">Your copies and new plugins · edits are used by the next render, no restart needed</template>
+        <template slot="actions">
+            <label class="plus-ws-muted"><input
+                type="checkbox"
+                :checked="hookLog.enabled"
+                @change="setHookLog($event.target.checked)"> Record hook log</label>
+            <p-button
+                :appearance="view === 'log' ? 'default' : 'outline'"
+                :onClick="showLog">Hook log</p-button>
+        </template>
 
         <div class="plus-ws-body">
             <aside class="plus-ws-col">
@@ -259,10 +253,12 @@
                 </div>
             </section>
         </div>
-    </div>
+    </plus-window>
 </template>
 
 <script>
+import { ask, plural } from '../../components/ask.js';
+import PlusWindow from '../../components/PlusWindow.vue';
 import PlusCodeEditor from '../../components/PlusCodeEditor.vue';
 import { createDiff } from '../theme-editor/diff-client.js';
 
@@ -274,7 +270,7 @@ function clean (error) {
 
 export default {
     name: 'plus-plugin-workshop',
-    components: { PlusCodeEditor },
+    components: { 'plus-window': PlusWindow, PlusCodeEditor },
     data () {
         return {
             view: 'edit',
@@ -346,11 +342,11 @@ export default {
 
             if (out) this.plugins = out.plugins;
         },
-        confirmDiscard () {
-            return !this.dirty || window.confirm('Discard unsaved changes in ' + this.current.path + '?');
+        async confirmDiscard () {
+            return !this.dirty || ask(this, `Discard the unsaved changes in ${this.current.path}?`, { ok: 'Discard', danger: true });
         },
         async select (id) {
-            if (!this.confirmDiscard()) return;
+            if (!await this.confirmDiscard()) return;
 
             this.view = 'edit';
             this.selected = id;
@@ -372,7 +368,7 @@ export default {
         },
         async openFile (rel) {
             if (this.current && this.current.path === rel) return;
-            if (!this.confirmDiscard()) return;
+            if (!await this.confirmDiscard()) return;
 
             const file = await this.run(() => this.call('read', this.selected, rel));
 
@@ -420,7 +416,7 @@ export default {
             }
         },
         async deleteFile () {
-            if (!window.confirm(`Delete ${this.current.path}?`)) return;
+            if (!await ask(this, `Delete ${this.current.path}?`, { ok: 'Delete', danger: true })) return;
 
             const out = await this.run(() => this.call('delete-file', this.selected, this.current.path));
 
@@ -466,7 +462,7 @@ export default {
         async exportDiff () {
             const out = await this.run(() => this.call('export-diff', this.selected));
 
-            if (out && out.ok) this.notify(`Exported ${out.files} file(s) to ${out.filePath}`);
+            if (out && out.ok) this.notify(`Exported ${plural(out.files, 'file')} to ${out.filePath}`);
             else if (out && !out.canceled) this.notify(out.message, 'warning');
         },
         async exportZip () {
@@ -475,7 +471,7 @@ export default {
             if (out && out.ok) this.notify('Saved ' + out.filePath);
         },
         async removePlugin () {
-            if (!window.confirm(`Delete the plugin "${this.selected}"? This cannot be undone.`)) return;
+            if (!await ask(this, `Delete the plugin "${this.selected}"? This cannot be undone.`, { ok: 'Delete', danger: true })) return;
 
             const out = await this.run(() => this.call('remove', this.selected));
 
@@ -495,29 +491,19 @@ export default {
             this.hookLog = await this.call('hook-log:clear');
         },
         async showLog () {
-            if (!this.confirmDiscard()) return;
+            if (!await this.confirmDiscard()) return;
 
             await this.refreshLog();
             this.view = 'log';
         },
         close () {
-            if (this.confirmDiscard()) this.$emit('close');
+            this.$emit('close');
         }
     }
 };
 </script>
 
 <style>
-.plus-ws {
-    background: var(--bg-primary);
-    display: flex;
-    flex-direction: column;
-    inset: var(--topbar-height) 0 0 0;
-    position: fixed;
-    z-index: var(--layer-overlay);
-}
-
-.plus-ws-header,
 .plus-ws-toolbar {
     align-items: center;
     border-bottom: 1px solid var(--color-border-subtle);
@@ -525,15 +511,6 @@ export default {
     gap: var(--space-4);
     justify-content: space-between;
     padding: var(--space-3) var(--space-4);
-}
-
-.plus-ws-header {
-    padding-left: var(--space-4);
-}
-
-.plus-ws-title {
-    display: flex;
-    flex-direction: column;
 }
 
 .plus-ws-actions {

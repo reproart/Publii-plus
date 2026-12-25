@@ -96,7 +96,7 @@ export function transcript (entries, title) {
     const parts = title ? [`# ${title}`] : [];
 
     for (const e of entries) {
-        if (e.type === 'user') parts.push('**You:** ' + [e.text, e.images && e.images.length ? `(${e.images.length} image(s))` : ''].filter(Boolean).join(' '));
+        if (e.type === 'user') parts.push('**You:** ' + [e.text, e.images && e.images.length ? `(${e.images.length} ${e.images.length === 1 ? 'image' : 'images'})` : ''].filter(Boolean).join(' '));
         else if (e.type === 'assistant') parts.push('**Agent:** ' + e.text);
         else if (e.type === 'tool' && e.title) parts.push([`**${e.title}** – ${STATUS_LABELS[e.status] || e.status}`, ...(e.details || []).map(d => '- ' + d)].join('\n') + (e.error ? `\n\n${e.error}` : ''));
         else if (e.type === 'tool') parts.push(`_${toolLabel(e.name)}${e.error || e.summary ? ' – ' + (e.error || e.summary) : ''}_`);

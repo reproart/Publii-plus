@@ -199,7 +199,7 @@
                     <textarea
                         slot="field"
                         id="plus-ai-headers"
-                        class="plus-ai-textarea"
+                        class="publii-textarea plus-ai-textarea"
                         rows="3"
                         spellcheck="false"
                         placeholder="X-Title: My site"
@@ -275,7 +275,7 @@
                 <textarea
                     slot="field"
                     id="plus-ai-instructions-global"
-                    class="plus-ai-textarea"
+                    class="publii-textarea plus-ai-textarea"
                     rows="5"
                     v-model="instructions.global"
                     placeholder="e.g. Write for beginners. Short paragraphs. No clichés like &quot;in today's fast-paced world&quot;."></textarea>
@@ -288,7 +288,7 @@
                 <textarea
                     slot="field"
                     id="plus-ai-instructions-site"
-                    class="plus-ai-textarea"
+                    class="publii-textarea plus-ai-textarea"
                     rows="5"
                     v-model="instructions.site"
                     placeholder="e.g. Audience: photography beginners. End every post with a link to our newsletter. Use the theme's Warning box for safety notes."></textarea>
@@ -333,6 +333,7 @@
 </template>
 
 <script>
+import { ask } from '../../components/ask.js';
 import { call, headersToText, textToHeaders } from './api';
 import { currentThemeStyles } from './theme-styles';
 
@@ -544,7 +545,7 @@ export default {
             await this.refresh();
         },
         async remove (provider) {
-            if (!window.confirm(`Delete the AI provider "${provider.name}" and its saved API key?`)) {
+            if (!await ask(this, `Delete the AI provider "${provider.name}" and its saved API key?`, { ok: 'Delete', danger: true })) {
                 return;
             }
 

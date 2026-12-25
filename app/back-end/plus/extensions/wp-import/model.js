@@ -250,6 +250,14 @@ function pageList (model) {
     }).sort((a, b) => b.article - a.article);
 }
 
+/** Names of a category or tag in the languages of TranslatePress: { en: 'Villas' } */
+function translationsOf (model, name) {
+    const out = {};
+
+    for (const [lang, map] of Object.entries(model.dictionaries)) if (map.has(phraseKey(name))) out[lang] = map.get(phraseKey(name));
+    return out;
+}
+
 /** What the site holds: post types with counts, their meta keys and taxonomies, languages. */
 function scan (model) {
     const types = {};
@@ -279,7 +287,7 @@ function scan (model) {
 
             for (const term of model.terms(p.ID)) {
                 const tax = taxonomies[term.taxonomy] || (taxonomies[term.taxonomy] = {});
-                const e = tax[term.slug] || (tax[term.slug] = { slug: term.slug, name: term.name, count: 0 });
+                const e = tax[term.slug] || (tax[term.slug] = { slug: term.slug, name: term.name, count: 0, translations: translationsOf(model, term.name) });
                 e.count++;
             }
         }

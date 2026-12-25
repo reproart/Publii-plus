@@ -11,7 +11,7 @@ export const CHECKS = {
     'missing-anchor': { title: 'Links to missing sections', help: 'The page exists, but the #section in the link does not.' },
     'image-alt': { title: 'Images without alt text', help: 'Describe images for screen readers and image search; decorative images need an empty alt.' },
     'image-heavy': { title: 'Heavy images', help: 'Image files over 500 KB slow pages down. Compress them or upload smaller versions.' },
-    'page-heavy': { title: 'Heavy pages', help: 'Pages loading more than 3 MB (HTML, styles, scripts and images).' },
+    'page-heavy': { title: 'Heavy pages', help: 'Pages that load more than 3 MB when they are opened (HTML, styles, scripts and images).' },
     'title-duplicate': { title: 'Duplicate titles', help: 'Several pages with the same title compete in search results.' },
     'h1-missing': { title: 'Pages without H1', help: 'Posts and pages should have one main heading.' },
     'canonical-external': { title: 'Canonical URL on another website', help: 'Search engines will index the other address instead of this page.' },

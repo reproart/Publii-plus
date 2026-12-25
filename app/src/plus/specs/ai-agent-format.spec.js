@@ -52,7 +52,7 @@ describe('Publii Plus: AI agent – what the chat shows and copies', () => {
             { type: 'user', text: 'Fix it', images: ['data:'] }, step('1', 'list_posts', 'done', { summary: '3 of 3 posts' }),
             step('2', 'update_post', 'applied', { title: 'Update "Villa"', details: ['Title: Villa'] }), { type: 'assistant', text: '**Done**' }, { type: 'error', text: 'Offline' }
         ], 'Site');
-        assert.equal(text, '# Site\n\n**You:** Fix it (1 image(s))\n\n_Listed posts – 3 of 3 posts_\n\n**Update "Villa"** – applied\n- Title: Villa\n\n**Agent:** **Done**\n\n_Offline_\n');
+        assert.equal(text, '# Site\n\n**You:** Fix it (1 image)\n\n_Listed posts – 3 of 3 posts_\n\n**Update "Villa"** – applied\n- Title: Villa\n\n**Agent:** **Done**\n\n_Offline_\n');
         assert.equal((withCodeButtons('<pre><code>a</code></pre><p>b</p><pre>c</pre>').match(/data-copy-code/g) || []).length, 2);
         assert.deepEqual([0, 950, 4210, 22950, 1250000].map(shortNumber), ['0', '950', '4.2k', '23k', '1.3M']);
     });

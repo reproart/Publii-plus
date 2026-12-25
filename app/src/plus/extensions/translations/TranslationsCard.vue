@@ -18,6 +18,7 @@
 </template>
 
 <script>
+import { progressText } from '../../components/ask.js';
 import Translations from './Translations.vue';
 
 export default {
@@ -35,10 +36,13 @@ export default {
             const s = this.status;
 
             if (!s) return '';
-            if (s.translationOf) return `This website receives translations from "${s.translationOf}".`;
+            if (s.translationOf) return `This website receives translations from "${((this.$store.state.sites || {})[s.translationOf] || {}).displayName || s.translationOf}".`;
             if (!s.config.targets.length) return '';
 
-            const targets = s.config.targets.map(t => t.site).join(', ');
+            if (s.running && s.progress) return `Translating ${progressText(s.progress.done, s.progress.total, s.progress.startedAt)}…`;
+
+            const names = this.$store.state.sites || {};
+            const targets = s.config.targets.map(t => (names[t.site] && names[t.site].displayName) || t.site).join(', ');
             const done = s.items.filter(i => i.state === 'current').length;
             const todo = s.items.filter(i => i.action === 'create' || i.action === 'update').length;
             const auto = s.config.enabled ? `automatic every ${s.config.intervalMinutes} min` : 'automatic translation is off';
@@ -49,6 +53,9 @@ export default {
     mounted () {
         this.load();
     },
+    beforeDestroy () {
+        clearTimeout(this.timer);
+    },
     methods: {
         async load () {
             try {
@@ -56,6 +63,9 @@ export default {
             } catch (e) {
                 this.status = null;
             }
+
+            clearTimeout(this.timer);
+            if (this.status && this.status.running && !this.open) this.timer = setTimeout(() => this.load(), 2000);
         },
         closed () {
             this.open = false;

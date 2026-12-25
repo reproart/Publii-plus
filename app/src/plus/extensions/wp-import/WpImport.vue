@@ -1,88 +1,82 @@
 <template>
-    <div
+    <plus-window
         class="plus-wp"
-        role="dialog"
-        aria-label="WordPress import">
-        <header class="plus-wp-header">
-            <div class="plus-wp-title">
-                <strong>WordPress import</strong>
-                <span class="plus-wp-muted">{{ siteLabel }} · posts, products (properties) and their translations from a WordPress database dump</span>
-            </div>
-            <div class="plus-wp-actions">
-                <p-button
-                    v-if="info"
-                    appearance="outline"
-                    :disabled="!!busy || running"
-                    :onClick="save">Save settings</p-button>
-                <p-button
-                    v-if="info"
-                    :loading="busy === 'run' || running"
-                    :disabled="!!busy || running || !canRun"
-                    :onClick="run">Import now</p-button>
-                <p-button
-                    appearance="clean"
-                    :onClick="() => $emit('close')">Close</p-button>
-            </div>
-        </header>
+        title="WordPress import"
+        @close="$emit('close')">
+        <template slot="subtitle">{{ siteLabel }} · posts, products (properties) and their translations from a WordPress database dump</template>
+        <template slot="actions">
+            <span
+                v-if="info && !running"
+                class="plus-window-muted">{{ saving ? 'Saving…' : 'Settings are saved automatically' }}</span>
+            <p-button
+                v-if="running"
+                appearance="outline"
+                :disabled="running.stopping"
+                :onClick="stop">{{ running.stopping ? 'Stopping…' : 'Stop' }}</p-button>
+            <p-button
+                v-else-if="info"
+                :disabled="!!busy || !canRun"
+                :onClick="run">Import {{ total ? plural(total, 'item') : '' }}</p-button>
+        </template>
 
         <div class="plus-wp-body">
             <section class="plus-wp-settings">
                 <h3>Database dump</h3>
-                <p class="plus-wp-muted">The .sql or .sql.gz file of the WordPress database: inside a Duplicator archive (dup-installer/dup-database__….sql), or an export from phpMyAdmin / a backup plugin. It is read on this computer only.</p>
-                <div class="plus-wp-row">
-                    <input
-                        class="plus-wp-path"
-                        :value="dumpFile"
-                        readonly
-                        placeholder="No file chosen">
+                <div class="plus-wp-row is-middle">
+                    <span
+                        class="plus-wp-file"
+                        :title="dumpFile">{{ fileName || 'No file chosen' }}</span>
                     <p-button
-                        appearance="outline"
-                        :disabled="!!busy || running"
-                        :onClick="chooseFile">Choose file…</p-button>
+                        :appearance="info ? 'outline' : 'default'"
+                        :disabled="!!busy || !!running"
+                        :onClick="chooseFile">{{ info ? 'Choose another…' : 'Choose file…' }}</p-button>
                 </div>
                 <p
                     v-if="busy === 'scan'"
-                    class="plus-wp-muted">Reading the dump…</p>
+                    class="plus-window-muted">Reading the dump…</p>
                 <p
                     v-if="error"
-                    class="plus-wp-warning">{{ error }}</p>
+                    class="plus-window-note">{{ error }}</p>
+                <p
+                    v-if="!info"
+                    class="plus-window-muted">The .sql or .sql.gz file of the WordPress database: from a Duplicator archive (dup-installer/dup-database__….sql), phpMyAdmin or a backup plugin. It is read on this computer only.</p>
 
-                <template v-if="info">
-                    <p class="plus-wp-muted">
-                        <strong>{{ info.scan.site.name || info.scan.site.url }}</strong> · {{ info.scan.site.url }} · language {{ info.scan.site.language }}
-                        <template v-if="info.scan.site.theme"> · theme {{ info.scan.site.theme }}</template>
-                    </p>
+                <fieldset
+                    v-if="info"
+                    class="plus-wp-form"
+                    :disabled="!!running">
+                    <p class="plus-window-muted">{{ info.scan.site.name || info.scan.site.url }} · {{ info.scan.site.url }}</p>
 
                     <h3>Languages</h3>
-                    <div
-                        v-for="(conf, lang) in mapping.languages"
-                        :key="lang"
-                        class="plus-wp-lang">
-                        <div class="plus-wp-row">
-                            <strong class="plus-wp-code">{{ lang }}</strong>
+                    <div class="plus-wp-grid is-langs">
+                        <span class="plus-window-muted">Language</span>
+                        <span class="plus-window-muted">Publii website</span>
+                        <span class="plus-window-muted">Path on the domain</span>
+                        <template v-for="(conf, lang) in mapping.languages">
+                            <strong
+                                :key="lang + '-code'"
+                                class="plus-wp-code">{{ lang }}</strong>
                             <span
                                 v-if="lang === mapping.sourceLanguage"
-                                class="plus-wp-muted">main language (regular WordPress fields) → this website</span>
-                            <span
+                                :key="lang + '-site'">{{ siteLabel }} (this website)</span>
+                            <select
                                 v-else
-                                class="plus-wp-muted">second language (fields {{ conf.prefix }}…)</span>
-                        </div>
-                        <div class="plus-wp-row">
-                            <label class="plus-wp-field">Publii website
-                                <select
-                                    v-model="conf.site"
-                                    :disabled="lang === mapping.sourceLanguage">
-                                    <option value="">Do not import</option>
-                                    <option
-                                        v-for="s in websites"
-                                        :key="s.site"
-                                        :value="s.site">{{ s.name }} ({{ s.site }})</option>
-                                </select></label>
-                            <label class="plus-wp-field plus-wp-narrow">Path on the domain
-                                <input
-                                    v-model="langPaths[lang]"
-                                    placeholder="(root)"></label>
-                        </div>
+                                :key="lang + '-site'"
+                                v-model="conf.site"
+                                :aria-label="'Publii website for ' + lang">
+                                <option value="">Do not import</option>
+                                <option
+                                    v-for="w in websites"
+                                    :key="w.site"
+                                    :value="w.site">{{ w.name }}</option>
+                            </select>
+                            <input
+                                :key="lang + '-path'"
+                                v-model="langPaths[lang]"
+                                type="text"
+                                placeholder="(root)"
+                                :aria-label="'Path on the domain for ' + lang">
+                        </template>
                     </div>
 
                     <h3>What to import</h3>
@@ -92,98 +86,113 @@
                         class="plus-wp-type">
                         <label class="plus-wp-check"><input
                             v-model="t.enabled"
-                            type="checkbox">
-                            <strong>{{ t.label }}</strong> <span class="plus-wp-muted">· {{ t.count }} published · old addresses {{ t.urlPrefix }}…</span></label>
+                            type="checkbox"> <strong>{{ t.label }}</strong> <span class="plus-window-muted">· {{ t.pages ? `${t.only.length} of ${t.count} picked` : t.count }}</span></label>
 
-                        <template v-if="t.enabled">
-                            <p
-                                v-if="fieldsText(t)"
-                                class="plus-wp-muted plus-wp-indent">{{ fieldsText(t) }}</p>
-                            <div
-                                v-if="t.pages"
-                                class="plus-wp-indent">
-                                <p class="plus-wp-muted">Picked pages become posts with the tag below, at the same address. The page builder's header is taken as title and cover. Shop, contact and similar pages are better made in Publii.</p>
+                        <div
+                            v-if="t.enabled"
+                            class="plus-wp-indent">
+                            <template v-if="t.pages">
+                                <p class="plus-window-muted">Picked pages become posts at the same address; the header of the page becomes title and cover. Shop, contact and similar pages are better made in Publii.</p>
                                 <label
-                                    v-for="p in t.pages"
+                                    v-for="p in shownPages(t)"
                                     :key="p.id"
-                                    class="plus-wp-check plus-wp-page"><input
+                                    class="plus-wp-check"
+                                    :title="`/${p.slug}/ · ${p.chars} characters`"><input
                                         v-model="t.only"
                                         :value="p.id"
-                                        type="checkbox"> {{ p.title }} <span class="plus-wp-muted">/{{ p.slug }}/ · {{ p.chars }} characters</span></label>
-                            </div>
+                                        type="checkbox"> {{ p.title }}</label>
+                                <button
+                                    v-if="t.pages.length > shownPages(t).length || showAll.pages"
+                                    type="button"
+                                    class="plus-wp-linkbutton"
+                                    @click="toggleAll('pages')">{{ showAll.pages ? 'Hide other pages' : `Show ${plural(t.pages.length - shownPages(t).length, 'other page')}` }}</button>
+                            </template>
+
+                            <p
+                                v-if="fieldsText(t)"
+                                class="plus-window-muted">{{ fieldsText(t) }}</p>
                             <label
                                 v-if="t.fields && t.fields.propertyRef === 'title'"
-                                class="plus-wp-check plus-wp-indent"><input
+                                class="plus-wp-check"><input
                                     v-model="t.stripRefFromTitle"
                                     type="checkbox"> Remove the reference code from the title (it is shown separately)</label>
 
                             <div
-                                v-for="tag in t.tags"
-                                :key="tag.slug"
-                                class="plus-wp-indent">
-                                <span class="plus-wp-muted">Tag for every item (slug {{ tag.slug }})</span>
-                                <div class="plus-wp-row">
-                                    <label
-                                        v-for="lang in activeLangs"
-                                        :key="lang"
-                                        class="plus-wp-field">{{ lang }}
-                                        <input
-                                            :value="(tag.names || {})[lang] || ''"
-                                            @input="setName(tag, lang, $event.target.value)"></label>
-                                </div>
-                            </div>
+                                class="plus-wp-grid is-tags"
+                                :style="{ gridTemplateColumns: `minmax(0, 1.4fr) auto repeat(${activeLangs.length}, minmax(0, 1fr))` }">
+                                <span class="plus-window-muted">In WordPress</span>
+                                <span class="plus-window-muted">In Publii</span>
+                                <span
+                                    v-for="lang in activeLangs"
+                                    :key="'head-' + lang"
+                                    class="plus-window-muted">Tag name, {{ lang }}</span>
 
-                            <div
-                                v-for="term in termsOf(t)"
-                                :key="term.key"
-                                class="plus-wp-term plus-wp-indent">
-                                <div class="plus-wp-row">
-                                    <span class="plus-wp-term-name">{{ term.name }} <span class="plus-wp-muted">({{ term.count }})</span></span>
+                                <template v-for="tag in t.tags">
+                                    <span :key="tag.slug + '-name'">All {{ t.label.toLowerCase().replace(/ \(.*/, '') }}</span>
+                                    <span
+                                        :key="tag.slug + '-action'"
+                                        class="plus-window-muted">Tag</span>
+                                    <input
+                                        v-for="lang in activeLangs"
+                                        :key="tag.slug + lang"
+                                        type="text"
+                                        :value="(tag.names || {})[lang] || ''"
+                                        :placeholder="fallbackName(tag, lang)"
+                                        :aria-label="`Name of the tag ${tag.slug}, ${lang}`"
+                                        @input="setName(tag, lang, $event.target.value)">
+                                </template>
+
+                                <template v-for="term in termsOf(t)">
+                                    <span
+                                        :key="term.key + '-name'"
+                                        class="plus-wp-term">{{ term.name }} <span class="plus-window-muted">({{ term.count }})</span></span>
                                     <select
+                                        :key="term.key + '-action'"
                                         :value="term.rule.action"
+                                        :aria-label="'What becomes of ' + term.name"
                                         @change="setAction(t, term, $event.target.value)">
                                         <option value="tag">Tag</option>
-                                        <option value="featured">Mark as featured</option>
+                                        <option value="featured">Featured</option>
                                         <option value="skip">Skip</option>
                                     </select>
-                                </div>
-                                <div
-                                    v-if="term.rule.action === 'tag'"
-                                    class="plus-wp-row">
-                                    <label
-                                        v-for="lang in activeLangs"
-                                        :key="lang"
-                                        class="plus-wp-field">{{ lang }}
+                                    <template v-for="lang in activeLangs">
                                         <input
+                                            v-if="term.rule.action === 'tag'"
+                                            :key="term.key + lang"
+                                            type="text"
                                             :value="(term.rule.names || {})[lang] || ''"
-                                            @input="setName(term.rule, lang, $event.target.value)"></label>
-                                </div>
+                                            :placeholder="fallbackName(term.rule, lang)"
+                                            :aria-label="`Name of the tag ${term.name}, ${lang}`"
+                                            @input="setName(term.rule, lang, $event.target.value)">
+                                        <span
+                                            v-else
+                                            :key="term.key + lang" />
+                                    </template>
+                                </template>
                             </div>
                             <button
                                 v-if="hiddenTerms(t)"
                                 type="button"
-                                class="plus-wp-linkbutton plus-wp-indent"
-                                @click="toggleAll(t.type)">{{ showAll[t.type] ? 'Hide' : 'Show' }} {{ hiddenTerms(t) }} skipped tags/categories</button>
-                        </template>
+                                class="plus-wp-linkbutton"
+                                @click="toggleAll(t.type)">{{ showAll[t.type] ? 'Hide' : 'Show' }} {{ plural(hiddenTerms(t), 'skipped category or tag', 'skipped categories and tags') }}</button>
+                        </div>
                     </div>
 
                     <h3>Images</h3>
                     <label class="plus-wp-check"><input
                         v-model="imageSource"
                         type="radio"
-                        value="download"> Download from {{ info.scan.site.url || 'the site' }} (the site must still be online)</label>
+                        value="download"> Download from {{ info.scan.site.url || 'the site' }} (it must still be online)</label>
                     <label class="plus-wp-check"><input
                         v-model="imageSource"
                         type="radio"
-                        value="folder"> From a local copy of wp-content/uploads</label>
+                        value="folder"> From a copy of wp-content/uploads on this computer</label>
                     <div
                         v-if="imageSource === 'folder'"
-                        class="plus-wp-row plus-wp-indent">
-                        <input
-                            class="plus-wp-path"
-                            :value="uploadsDir"
-                            readonly
-                            placeholder="Choose the uploads folder">
+                        class="plus-wp-row is-middle plus-wp-indent">
+                        <span
+                            class="plus-wp-file"
+                            :title="uploadsDir">{{ uploadsDir || 'No folder chosen' }}</span>
                         <p-button
                             appearance="outline"
                             :onClick="chooseFolder">Choose…</p-button>
@@ -192,44 +201,68 @@
                     <h3>Old addresses</h3>
                     <label class="plus-wp-check"><input
                         v-model="writeRedirects"
-                        type="checkbox"> Write redirects of the old WordPress addresses to the _redirects file of this website (Netlify, Cloudflare Pages)</label>
-                </template>
+                        type="checkbox"> Redirect the old WordPress addresses to the new ones (_redirects file: Netlify, Cloudflare Pages)</label>
+                </fieldset>
             </section>
 
             <section class="plus-wp-results">
                 <div
-                    v-if="!info"
-                    class="plus-wp-help">
-                    <p>Choose the database dump of the WordPress site. The import:</p>
-                    <ul>
-                        <li>creates a Publii post for every published post and product, in every language website (same slug);</li>
-                        <li>takes translations from a bilingual plugin's fields or from TranslatePress;</li>
-                        <li>takes the price, reference code and status of properties into the post options of NordicWall;</li>
-                        <li>turns the pages you pick (articles) into posts;</li>
-                        <li>uploads the featured image and the product gallery through Publii (responsive images, thumbnails);</li>
-                        <li>turns Google Maps embeds into the [map] shortcode of the Maps plugin;</li>
-                        <li>writes redirects of the old addresses, and marks imported translations as up to date in Translations.</li>
-                    </ul>
-                    <p class="plus-wp-muted">Run it again after changes in WordPress: changed items are updated, posts you edited in Publii are kept.</p>
+                    v-if="running"
+                    class="plus-window-progress"
+                    role="status">
+                    <strong v-if="running.stopping">Stopping after the current item…</strong>
+                    <strong v-else-if="running.phase === 'writing'">{{ progress }}</strong>
+                    <strong v-else>{{ running.phase === 'linking' ? 'Linking translations…' : 'Reading the dump…' }}</strong>
+                    <progress
+                        :max="running.total || 1"
+                        :value="running.done" />
+                    <span class="plus-window-muted">
+                        <template v-if="running.title">{{ running.title }} ({{ running.lang }}). </template>You can close this window – the import goes on while Publii Plus is open.
+                    </span>
                 </div>
 
-                <template v-else>
-                    <div
-                        v-if="running"
-                        class="msg msg-info">
-                        <template v-if="running.phase === 'writing'">Importing {{ running.done }} of {{ running.total }}: {{ running.title }} ({{ running.lang }})…</template>
-                        <template v-else-if="running.phase === 'linking'">Linking translations…</template>
-                        <template v-else>Reading the dump…</template>
-                    </div>
+                <div v-if="!info && !running">
+                    <h3>What it does</h3>
+                    <ul class="plus-wp-list">
+                        <li>Creates a Publii post for every published post and product, in every language website, at the same address.</li>
+                        <li>Turns the pages you pick (articles) into posts.</li>
+                        <li>Takes translations from a bilingual plugin or from TranslatePress.</li>
+                        <li>Takes price, reference code and status of properties into the post options of NordicWall.</li>
+                        <li>Uploads covers and galleries; turns Google Maps into the [map] shortcode of the Maps plugin.</li>
+                        <li>Writes redirects of the old addresses.</li>
+                    </ul>
+                    <p class="plus-window-muted">You can run it again after changes in WordPress: changed items are updated, posts you edited in Publii are kept.</p>
+                </div>
 
-                    <h3>Preview</h3>
+                <template v-if="last && !running">
+                    <h3>Last import <span class="plus-window-muted">{{ new Date(last.at).toLocaleString() }}</span></h3>
+                    <p>{{ summary }}</p>
+                    <p
+                        v-if="last.error"
+                        class="plus-window-note">{{ last.error }}</p>
+                    <details
+                        v-if="last.errors && last.errors.length"
+                        class="plus-window-note"
+                        :open="last.errors.length <= 5">
+                        <summary>{{ plural(last.errors.length, 'problem') }}</summary>
+                        <ul class="plus-wp-list">
+                            <li
+                                v-for="(e, i) in last.errors"
+                                :key="i">{{ e }}</li>
+                        </ul>
+                    </details>
+                    <p class="plus-window-muted">Next: check the posts, then render and sync each language website.</p>
+                </template>
+
+                <template v-if="info">
+                    <h3>What will be imported</h3>
                     <table class="plus-wp-table">
-                        <thead><tr><th>Type</th><th>Items</th><th>Images</th><th v-for="lang in activeLangs" :key="lang">{{ lang }}</th></tr></thead>
+                        <thead><tr><th>Type</th><th>Items</th><th>Images</th><th v-for="lang in activeLangs" :key="lang">{{ siteName(mapping.languages[lang].site) }}</th></tr></thead>
                         <tbody>
                             <tr
                                 v-for="p in info.preview.types"
                                 :key="p.type">
-                                <td>{{ p.type }}</td><td>{{ p.items }}</td><td>{{ p.images }}</td>
+                                <td>{{ typeLabel(p.type) }}</td><td>{{ p.items }}</td><td>{{ p.images }}</td>
                                 <td
                                     v-for="lang in activeLangs"
                                     :key="lang">{{ p.langs[lang] || 0 }}</td>
@@ -238,53 +271,41 @@
                     </table>
                     <p
                         v-if="info.notImported && info.notImported.length"
-                        class="plus-wp-warning">Not imported: {{ info.notImported.map(t => t.count + ' × ' + t.label).join(', ') }}. Check whether they hold texts you need and create them in Publii.</p>
-                    <p class="plus-wp-muted">Saving the settings updates the preview.</p>
-                    <ul class="plus-wp-sample">
-                        <li
-                            v-for="s in info.sample"
-                            :key="s.key">
-                            <strong>{{ Object.values(s.titles)[0] }}</strong>
-                            <span class="plus-wp-muted">/{{ s.slug }}/ · {{ sampleText(s) }}</span>
-                        </li>
-                    </ul>
-
-                    <template v-if="last">
-                        <h3>Last import</h3>
-                        <div class="plus-wp-entry">
-                            <div>{{ new Date(last.at).toLocaleString() }}: {{ last.created }} created, {{ last.updated }} updated, {{ last.unchanged }} unchanged<template v-if="last.edited">, {{ last.edited }} kept (edited in Publii)</template><template v-if="last.adopted"> · {{ last.adopted }} translations linked</template> · {{ last.redirects }} redirects</div>
-                            <div
-                                v-if="last.error"
-                                class="plus-wp-warning">{{ last.error }}</div>
-                            <details v-if="last.errors && last.errors.length">
-                                <summary class="plus-wp-warning">{{ last.errors.length }} problem(s)</summary>
-                                <ul class="plus-wp-errors">
-                                    <li
-                                        v-for="(e, i) in last.errors"
-                                        :key="i">{{ e }}</li>
-                                </ul>
-                            </details>
-                        </div>
-                        <p class="plus-wp-muted">Next steps: check the posts, render the website, then use the AI assistant to polish texts and SEO, and AI alt texts for the photos.</p>
-                    </template>
-
-                    <template v-if="redirectsText">
-                        <h3>Redirects</h3>
-                        <textarea
-                            class="plus-wp-redirects"
-                            :value="redirectsText"
-                            readonly
-                            rows="8" />
-                    </template>
+                        class="plus-window-note">Not imported: {{ info.notImported.map(t => t.count + ' × ' + t.label).join(', ') }}. Check whether they hold texts you need and create them in Publii.</p>
+                    <details v-if="info.sample.length">
+                        <summary>Examples</summary>
+                        <ul class="plus-wp-list">
+                            <li
+                                v-for="s in info.sample"
+                                :key="s.key">
+                                <strong>{{ Object.values(s.titles)[0] }}</strong>
+                                <span class="plus-window-muted">/{{ s.slug }}/ · {{ sampleText(s) }}</span>
+                            </li>
+                        </ul>
+                    </details>
                 </template>
+
+                <details v-if="redirectsText">
+                    <summary>Redirects written by the last import ({{ redirectCount }})</summary>
+                    <textarea
+                        class="plus-wp-redirects"
+                        :value="redirectsText"
+                        readonly
+                        rows="12"
+                        aria-label="Redirects" />
+                </details>
             </section>
         </div>
-    </div>
+    </plus-window>
 </template>
 
 <script>
+import PlusWindow from '../../components/PlusWindow.vue';
+import { plural, progressText } from '../../components/ask.js';
+
 export default {
     name: 'plus-wp-import',
+    components: { 'plus-window': PlusWindow },
     data () {
         return {
             info: null,
@@ -295,12 +316,13 @@ export default {
             writeRedirects: true,
             dumpFile: '',
             busy: '',
+            saving: false,
             error: '',
             running: null,
+            clock: Date.now(),
             last: null,
             redirectsText: '',
-            showAll: {},
-            poll: null
+            showAll: {}
         };
     },
     computed: {
@@ -312,34 +334,110 @@ export default {
             const s = this.$store.state.currentSite;
             return s && s.config ? (s.config.displayName || s.config.name) : '';
         },
+        fileName () {
+            return this.dumpFile.split(/[\\/]/).pop();
+        },
         websites () {
             const sites = this.$store.state.sites || {};
-            return Object.keys(sites).map(site => ({ site, name: (sites[site] && sites[site].displayName) || site }));
+            return Object.keys(sites).filter(site => site !== this.site).map(site => ({ site, name: this.siteName(site) }));
         },
         activeLangs () {
             return this.mapping ? Object.keys(this.mapping.languages).filter(l => this.mapping.languages[l].site) : [];
         },
+        total () {
+            return this.info ? this.info.preview.types.reduce((n, t) => n + t.items, 0) : 0;
+        },
         canRun () {
-            return !!this.info && this.mapping.types.some(t => t.enabled) && (this.imageSource !== 'folder' || !!this.uploadsDir);
+            return this.total > 0 && !this.saving && (this.imageSource !== 'folder' || !!this.uploadsDir);
+        },
+        progress () {
+            return `Importing post ${progressText(this.running.done, this.running.total, this.running.startedAt, this.clock)}`;
+        },
+        redirectCount () {
+            return this.redirectsText.split('\n').filter(l => / 301$/.test(l)).length;
+        },
+        summary () {
+            const l = this.last;
+
+            return [
+                l.stopped ? 'Stopped' : '',
+                `${l.created} created`, `${l.updated} updated`, `${l.unchanged} unchanged`,
+                l.edited ? `${l.edited} kept (edited in Publii)` : '',
+                l.renamedTags ? plural(l.renamedTags, 'tag') + ' renamed' : '',
+                l.adopted ? plural(l.adopted, 'translation') + ' linked' : '',
+                plural(l.redirects, 'redirect')
+            ].filter(Boolean).join(' · ') + (l.stopped ? '. Import again to go on with the rest.' : '');
+        },
+        /** Everything the user sets: a change is saved and updates the preview */
+        settings () {
+            return JSON.stringify({
+                dumpFile: this.dumpFile,
+                mapping: this.mapping,
+                langPaths: this.langPaths,
+                imageSource: this.imageSource,
+                uploadsDir: this.uploadsDir,
+                writeRedirects: this.writeRedirects
+            });
+        }
+    },
+    watch: {
+        settings (value) {
+            if (!this.info || value === this.savedSettings) return;
+
+            this.saving = true;
+            clearTimeout(this.saveTimer);
+            this.saveTimer = setTimeout(() => this.save(), 500);
         }
     },
     async mounted () {
-        await this.loadStatus();
+        await this.loadStatus().catch(e => { this.error = e.message; });
+        this.follow();
 
         if (this.dumpFile) await this.scan(this.dumpFile);
     },
     beforeDestroy () {
-        clearInterval(this.poll);
+        clearTimeout(this.timer);
+
+        // the last change is not lost when the window is closed right after it
+        if (this.saving) {
+            clearTimeout(this.saveTimer);
+            this.$plus.invoke('wp-import', 'save', this.site, JSON.parse(this.settings)).catch(() => {});
+        }
     },
     methods: {
+        plural,
+        siteName (site) {
+            const s = (this.$store.state.sites || {})[site];
+            return (s && s.displayName) || site;
+        },
+        typeLabel (type) {
+            const t = this.mapping.types.find(x => x.type === type);
+            return t ? t.label : type;
+        },
         async loadStatus () {
             const status = await this.$plus.invoke('wp-import', 'status', this.site);
 
-            this.dumpFile = status.config.dumpFile || '';
+            this.dumpFile = this.dumpFile || status.config.dumpFile || '';
             this.running = status.running;
+            this.clock = Date.now();
             this.last = status.last;
-            this.redirectsText = await this.$plus.invoke('wp-import', 'redirects', this.site);
             return status;
+        },
+        /** Progress of the running import – also of one started before this window was opened */
+        async follow () {
+            clearTimeout(this.timer);
+
+            const was = !!this.running;
+
+            await this.loadStatus().catch(() => {});
+
+            if (this.running) {
+                this.timer = setTimeout(() => this.follow(), 1000);
+                return;
+            }
+
+            this.redirectsText = await this.$plus.invoke('wp-import', 'redirects', this.site).catch(() => '');
+            if (was) this.refreshPosts();
         },
         async chooseFile () {
             const file = await this.$plus.invoke('wp-import', 'choose-file');
@@ -358,40 +456,35 @@ export default {
             try {
                 const info = await this.$plus.invoke('wp-import', 'scan', this.site, file);
 
-                this.info = info;
                 this.dumpFile = info.dumpFile;
                 this.mapping = info.mapping;
                 this.langPaths = { ...info.langPaths };
                 this.imageSource = info.imageSource || 'download';
                 this.uploadsDir = info.uploadsDir || '';
                 this.writeRedirects = info.writeRedirects !== false;
+                this.info = info;
+                await this.save();
             } catch (e) {
                 this.error = e.message;
             } finally {
                 this.busy = '';
             }
         },
-        settings () {
-            return JSON.parse(JSON.stringify({
-                dumpFile: this.dumpFile,
-                mapping: this.mapping,
-                langPaths: this.langPaths,
-                imageSource: this.imageSource,
-                uploadsDir: this.uploadsDir,
-                writeRedirects: this.writeRedirects
-            }));
-        },
         async save () {
-            this.busy = 'save';
+            const settings = this.settings;
 
             try {
-                await this.$plus.invoke('wp-import', 'save', this.site, this.settings());
+                await this.$plus.invoke('wp-import', 'save', this.site, JSON.parse(settings));
+
                 const info = await this.$plus.invoke('wp-import', 'scan', this.site, this.dumpFile);
-                this.info = { ...this.info, preview: info.preview, sample: info.sample };
+
+                this.savedSettings = settings;
+                this.info = { ...this.info, preview: info.preview, sample: info.sample, notImported: info.notImported };
             } catch (e) {
                 this.error = e.message;
             } finally {
-                this.busy = '';
+                // changed again in the meantime: the next save is already waiting
+                if (settings === this.settings) this.saving = false;
             }
         },
         async run () {
@@ -399,15 +492,17 @@ export default {
             this.error = '';
 
             try {
-                await this.$plus.invoke('wp-import', 'save', this.site, this.settings());
+                await this.save();
 
-                this.poll = setInterval(() => this.loadStatus().catch(() => {}), 1500);
+                const result = this.$plus.invoke('wp-import', 'run', this.site, {});
 
-                const entry = await this.$plus.invoke('wp-import', 'run', this.site, {});
+                setTimeout(() => this.follow(), 100);
+
+                const entry = await result;
 
                 this.last = entry;
                 this.$bus.$emit('message-display', {
-                    message: entry.error ? 'Import failed: ' + entry.error : `Imported: ${entry.created} created, ${entry.updated} updated.`,
+                    message: entry.error ? 'Import failed: ' + entry.error : `${entry.stopped ? 'Import stopped' : 'Imported'}: ${entry.created} created, ${entry.updated} updated.`,
                     type: entry.error || (entry.errors && entry.errors.length) ? 'warning' : 'success',
                     lifeTime: 5
                 });
@@ -415,18 +510,30 @@ export default {
             } catch (e) {
                 this.error = e.message;
             } finally {
-                clearInterval(this.poll);
                 this.busy = '';
-                await this.loadStatus().catch(() => {});
             }
         },
+        stop () {
+            this.$plus.invoke('wp-import', 'cancel', this.site).catch(() => {});
+            this.running = { ...this.running, stopping: true };
+        },
         async refreshPosts () {
+            const site = this.site;
+
             try {
-                const data = await this.$plus.invoke('wp-import', 'storeData', this.site);
-                this.$store.commit('refreshAfterPostUpdate', data);
+                const data = await this.$plus.invoke('wp-import', 'storeData', site);
+                if (this.site === site) this.$store.commit('refreshAfterPostUpdate', data);
             } catch (e) {
                 // lists refresh when the website is opened again
             }
+        },
+        shownPages (t) {
+            return this.showAll.pages ? t.pages : t.pages.filter(p => p.article || t.only.includes(p.id));
+        },
+        /** Name used when the field is empty */
+        fallbackName (target, lang) {
+            const names = target.names || {};
+            return names[lang] ? '' : (target.suggested || {})[lang] || names[this.mapping.sourceLanguage] || target.slug || '';
         },
         termsOf (t) {
             const list = [];
@@ -482,51 +589,6 @@ export default {
 </script>
 
 <style>
-.plus-wp {
-    background: var(--bg-primary);
-    display: flex;
-    flex-direction: column;
-    inset: var(--topbar-height) 0 0 0;
-    position: fixed;
-    z-index: var(--layer-overlay);
-}
-
-.plus-wp-header {
-    align-items: center;
-    border-bottom: 1px solid var(--color-border-subtle);
-    display: flex;
-    gap: var(--space-4);
-    justify-content: space-between;
-    padding: var(--space-3) var(--space-4);
-}
-
-.plus-wp-title {
-    display: flex;
-    flex-direction: column;
-}
-
-.plus-wp-actions {
-    align-items: center;
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-2);
-}
-
-.plus-wp-muted {
-    color: var(--color-text-muted);
-    font-size: var(--font-size-ui-sm);
-}
-
-.plus-wp-page {
-    display: block;
-    margin-bottom: var(--space-1);
-}
-
-.plus-wp-warning {
-    color: var(--color-warning);
-    font-size: var(--font-size-ui-sm);
-}
-
 .plus-wp-body {
     display: flex;
     flex: 1;
@@ -539,83 +601,97 @@ export default {
     flex-direction: column;
     gap: var(--space-2);
     overflow-y: auto;
-    padding: var(--space-4);
+    padding: var(--space-6);
 }
 
 .plus-wp-settings {
     border-right: 1px solid var(--color-border-subtle);
-    flex: 0 0 480px;
-}
-
-.plus-wp-results {
-    flex: 1;
+    flex: 1 1 56%;
     min-width: 0;
 }
 
-.plus-wp h3 {
-    font-size: var(--font-size-ui-md);
-    margin: var(--space-3) 0 var(--space-1);
+.plus-wp-results {
+    flex: 1 1 44%;
+    font-size: var(--font-size-ui-sm);
+    min-width: 0;
+}
+
+.plus-wp-form {
+    border: none;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0;
+    min-width: 0;
+    padding: 0;
+}
+
+.plus-wp-form:disabled {
+    opacity: 0.6;
 }
 
 .plus-wp-row {
-    align-items: flex-end;
     display: flex;
     gap: var(--space-2);
 }
 
-.plus-wp-path {
-    flex: 1;
-    min-width: 0;
+.plus-wp-row.is-middle {
+    align-items: center;
 }
 
-.plus-wp-field {
-    display: flex;
+.plus-wp-file {
     flex: 1;
-    flex-direction: column;
     font-size: var(--font-size-ui-sm);
-    gap: var(--space-1);
     min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
-.plus-wp-field input,
-.plus-wp-field select {
-    box-sizing: border-box;
+.plus-wp-grid {
+    align-items: center;
+    display: grid;
+    font-size: var(--font-size-ui-sm);
+    gap: var(--space-1) var(--space-2);
+}
+
+.plus-wp-grid.is-langs {
+    grid-template-columns: auto minmax(0, 2fr) minmax(0, 1fr);
+}
+
+.plus-wp-grid input,
+.plus-wp-grid select {
+    min-width: 0;
     width: 100%;
-}
-
-.plus-wp-narrow {
-    flex: 0 0 120px;
-}
-
-.plus-wp-lang,
-.plus-wp-type {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
-    padding-bottom: var(--space-2);
 }
 
 .plus-wp-code {
     text-transform: uppercase;
 }
 
+.plus-wp-term {
+    overflow-wrap: anywhere;
+}
+
+.plus-wp-type {
+    padding-bottom: var(--space-3);
+}
+
 .plus-wp-check {
+    display: block;
     font-size: var(--font-size-ui-sm);
+    padding: var(--space-1) 0;
 }
 
 .plus-wp-indent {
-    padding-left: var(--space-6);
-}
-
-.plus-wp-term {
     display: flex;
     flex-direction: column;
-    gap: var(--space-1);
+    gap: var(--space-2);
+    padding: var(--space-1) 0 0 var(--space-6);
 }
 
-.plus-wp-term-name {
-    flex: 1;
-    font-size: var(--font-size-ui-sm);
+.plus-wp-row.plus-wp-indent {
+    flex-direction: row;
 }
 
 .plus-wp-linkbutton {
@@ -623,21 +699,19 @@ export default {
     border: 0;
     color: var(--color-primary);
     cursor: pointer;
+    font: inherit;
     font-size: var(--font-size-ui-sm);
+    padding: var(--space-1) 0;
     text-align: left;
 }
 
-.plus-wp-help {
-    font-size: var(--font-size-ui-sm);
-}
-
-.plus-wp-help ul {
-    padding-left: var(--space-4);
+.plus-wp-list {
+    margin: var(--space-1) 0;
+    padding-left: var(--space-6);
 }
 
 .plus-wp-table {
     border-collapse: collapse;
-    font-size: var(--font-size-ui-sm);
 }
 
 .plus-wp-table th {
@@ -648,24 +722,13 @@ export default {
 .plus-wp-table th,
 .plus-wp-table td {
     border-bottom: 1px solid var(--color-border-subtle);
-    padding: var(--space-1) var(--space-3);
+    padding: var(--space-1) var(--space-3) var(--space-1) 0;
 }
 
-.plus-wp-sample,
-.plus-wp-errors {
-    font-size: var(--font-size-ui-sm);
-    margin: 0;
-    padding-left: var(--space-4);
-}
-
-.plus-wp-entry {
-    font-size: var(--font-size-ui-sm);
-}
-
-.plus-wp-redirects {
-    box-sizing: border-box;
+.plus-window .plus-wp-redirects {
     font-family: var(--font-family-mono, monospace);
     font-size: var(--font-size-ui-xs);
+    margin-top: var(--space-2);
     width: 100%;
 }
 </style>

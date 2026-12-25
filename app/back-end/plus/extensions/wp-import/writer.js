@@ -25,6 +25,11 @@ function viewSettingsOf (values) {
     return out;
 }
 
+const tagName = (tag, lang, sourceLang) => {
+    const names = tag.names || {};
+    return names[lang] || (tag.suggested || {})[lang] || names[sourceLang] || Object.values(names)[0] || tag.slug;
+};
+
 /** Tag rows with our slug; the name of an existing tag with that slug is kept. → tag names for Publii's Post model */
 function ensureTags (db, tags, lang, sourceLang) {
     const names = [];
@@ -37,7 +42,7 @@ function ensureTags (db, tags, lang, sourceLang) {
             continue;
         }
 
-        const name = (tag.names && (tag.names[lang] || tag.names[sourceLang] || Object.values(tag.names)[0])) || tag.slug;
+        const name = tagName(tag, lang, sourceLang);
         const sameName = db.prepare('SELECT name FROM tags WHERE name = @name').get({ name });
 
         if (!sameName) db.prepare("INSERT INTO tags VALUES(null, @name, @slug, '', '')").run({ name, slug: tag.slug });
@@ -100,7 +105,8 @@ function createWriter ({ withSite, data, uploadImage, fetchImage, fileExists = (
     async function writeItem ({ item, lang, site, sourceLang, entry, force = false, onCreated = () => {} }) {
         const l = item.langs[lang];
         const errors = [];
-        const contentHash = hash([l, item.viewSettings, item.flags, item.tags, item.featured, item.gallery, item.created]);
+        // suggested tag names are not content: a better name must not rewrite every post
+        const contentHash = hash([l, item.viewSettings, item.flags, item.tags.map(({ suggested, ...tag }) => tag), item.featured, item.gallery, item.created]);
         const current = entry && entry.postId ? withSite(site, () => data.exists(site, entry.postId) ? data.modifiedAt(site, entry.postId) : null) : null;
 
         if (current !== null && !force && !entry.incomplete) {
@@ -189,7 +195,32 @@ function createWriter ({ withSite, data, uploadImage, fetchImage, fileExists = (
         };
     }
 
-    return { writeItem };
+    /** Tags still called as in the main language get their name in this language → number of renamed tags */
+    function renameTags ({ site, lang, sourceLang, items }) {
+        const tags = new Map(items.filter(i => i.langs[lang]).flatMap(i => i.tags).map(t => [t.slug, t]));
+
+        return withSite(site, db => {
+            let renamed = 0;
+
+            for (const tag of tags.values()) {
+                const source = (tag.names || {})[sourceLang];
+                const name = tagName(tag, lang, sourceLang);
+
+                if (!source || name === source) continue;
+
+                const row = db.prepare('SELECT id, name FROM tags WHERE slug = @slug').get({ slug: tag.slug });
+
+                if (!row || row.name !== source || db.prepare('SELECT id FROM tags WHERE name = @name').get({ name })) continue;
+
+                db.prepare('UPDATE tags SET name = @name WHERE id = @id').run({ name, id: row.id });
+                renamed++;
+            }
+
+            return renamed;
+        });
+    }
+
+    return { writeItem, renameTags };
 }
 
 module.exports = { createWriter, ensureTags, viewSettingsOf, pool };

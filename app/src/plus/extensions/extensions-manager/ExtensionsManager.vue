@@ -1,19 +1,9 @@
 <template>
-    <div
+    <plus-window
         class="plus-em"
-        role="dialog"
-        aria-label="Extensions manager">
-        <header class="plus-em-header">
-            <div class="plus-em-title">
-                <strong>Extensions manager</strong>
-                <span class="plus-em-muted">Publii Plus · install and update {{ typeLabel }} from catalogs or links</span>
-            </div>
-            <div class="plus-em-actions">
-                <p-button
-                    appearance="clean"
-                    :onClick="() => $emit('close')">Close</p-button>
-            </div>
-        </header>
+        title="Extensions manager"
+        @close="$emit('close')">
+        <template slot="subtitle">Publii Plus · install and update {{ typeLabel }} from catalogs or links</template>
 
         <nav class="plus-em-tabs">
             <button
@@ -257,10 +247,12 @@
                 </div>
             </section>
         </div>
-    </div>
+    </plus-window>
 </template>
 
 <script>
+import { ask } from '../../components/ask.js';
+import PlusWindow from '../../components/PlusWindow.vue';
 const EXT_ID = 'extensions-manager';
 
 function clean (error) {
@@ -269,6 +261,7 @@ function clean (error) {
 
 export default {
     name: 'plus-extensions-manager',
+    components: { 'plus-window': PlusWindow },
     props: {
         type: { type: String, default: '' },
         startTab: { type: String, default: 'catalog' }
@@ -429,7 +422,7 @@ export default {
             }
         },
         async removeSource (s) {
-            if (!window.confirm(`Remove the source "${s.name}"? Installed extensions stay installed.`)) return;
+            if (!await ask(this, `Remove the source "${s.name}"? Installed extensions stay installed.`, { ok: 'Remove', danger: true })) return;
 
             await this.call('sources:remove', s.id);
             await this.loadSources();
@@ -440,27 +433,6 @@ export default {
 </script>
 
 <style>
-.plus-em {
-    background: var(--bg-primary);
-    display: flex;
-    flex-direction: column;
-    inset: var(--topbar-height) 0 0 0;
-    position: fixed;
-    z-index: var(--layer-overlay);
-}
-
-.plus-em-header {
-    align-items: center;
-    border-bottom: 1px solid var(--color-border-subtle);
-    display: flex;
-    justify-content: space-between;
-    padding: var(--space-3) var(--space-4) var(--space-3) var(--space-16);
-}
-
-.plus-em-title {
-    display: flex;
-    flex-direction: column;
-}
 
 .plus-em-actions,
 .plus-em-toolbar {

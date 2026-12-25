@@ -1,43 +1,37 @@
 <template>
-    <div
+    <plus-window
         class="plus-alt"
-        role="dialog"
-        aria-label="AI alt texts">
-        <header class="plus-alt-header">
-            <div class="plus-alt-title">
-                <strong>AI alt texts</strong>
-                <span class="plus-alt-muted">{{ site }} · images in posts and pages without a description</span>
-            </div>
-            <div class="plus-alt-actions">
-                <label
-                    v-if="providers.length > 1"
-                    class="plus-alt-provider">Model
-                    <select
-                        v-model="providerId"
-                        :disabled="generating">
-                        <option
-                            v-for="p in providers"
-                            :key="p.id"
-                            :value="p.id">{{ p.name }} · {{ p.model }}</option>
-                    </select>
-                </label>
-                <p-button
-                    v-if="!generating"
-                    :disabled="!toGenerate.length || !providers.length"
-                    :onClick="generateAll">Write {{ toGenerate.length || '' }} alt text{{ toGenerate.length === 1 ? '' : 's' }}</p-button>
-                <p-button
-                    v-else
-                    appearance="outline"
-                    :onClick="cancel">Stop ({{ done }} / {{ total }})</p-button>
-                <p-button
-                    appearance="outline"
-                    :disabled="!toApply.length || generating || saving"
-                    :onClick="apply">Save {{ toApply.length || '' }}</p-button>
-                <p-button
-                    appearance="clean"
-                    :onClick="close">Close</p-button>
-            </div>
-        </header>
+        title="AI alt texts"
+        :dirty="generating || toApply.length > 0"
+        :dirtyText="generating ? 'The AI is still writing. Stop and close without saving the texts?' : `Close without saving ${plural(toApply.length, 'alt text')}?`"
+        @close="close">
+        <template slot="subtitle">{{ siteLabel }} · images in posts and pages without a description</template>
+        <template slot="actions">
+            <label
+                v-if="providers.length > 1"
+                class="plus-alt-provider">Model
+                <select
+                    v-model="providerId"
+                    :disabled="generating">
+                    <option
+                        v-for="p in providers"
+                        :key="p.id"
+                        :value="p.id">{{ p.name }} · {{ p.model }}</option>
+                </select>
+            </label>
+            <p-button
+                v-if="!generating"
+                :disabled="!toGenerate.length || !providers.length"
+                :onClick="generateAll">Write {{ toGenerate.length || '' }} alt text{{ toGenerate.length === 1 ? '' : 's' }}</p-button>
+            <p-button
+                v-else
+                appearance="outline"
+                :onClick="cancel">Stop ({{ done }} / {{ total }})</p-button>
+            <p-button
+                appearance="outline"
+                :disabled="!toApply.length || generating || saving"
+                :onClick="apply">Save {{ toApply.length || '' }}</p-button>
+        </template>
 
         <div class="plus-alt-body">
             <div
@@ -63,7 +57,7 @@
 
             <template v-else>
                 <p class="plus-alt-muted">
-                    {{ imageCount }} image(s) in {{ posts.length }} post(s)/page(s). The model looks at each image and the text around it and
+                    {{ plural(imageCount, 'image') }} in {{ plural(posts.length, 'post or page', 'posts and pages') }}. The model looks at each image and the text around it and
                     writes a short description in the site language. Check and edit the texts, then save – nothing changes before that.
                     Images go to the selected AI provider. After saving, use Preview or Sync to publish.
                 </p>
@@ -140,14 +134,17 @@
                 </section>
             </template>
         </div>
-    </div>
+    </plus-window>
 </template>
 
 <script>
+import { plural } from '../../components/ask.js';
+import PlusWindow from '../../components/PlusWindow.vue';
 const CONCURRENCY = 2;
 
 export default {
     name: 'plus-alt-texts',
+    components: { 'plus-window': PlusWindow },
     props: {
         postIds: { type: Array, default: null }
     },
@@ -174,6 +171,10 @@ export default {
         site () {
             const s = this.$store.state.currentSite;
             return s && s.config ? s.config.name : '';
+        },
+        siteLabel () {
+            const s = this.$store.state.currentSite;
+            return s && s.config ? (s.config.displayName || s.config.name) : '';
         },
         imageCount () {
             return this.posts.reduce((n, p) => n + p.images.length, 0);
@@ -203,6 +204,7 @@ export default {
         this.cancel();
     },
     methods: {
+        plural,
         key (post, image) {
             return post.postId + ':' + image.id;
         },
@@ -285,7 +287,7 @@ export default {
 
             const failed = this.items.filter(({ post, image }) => this.state(post, image).error).length;
 
-            if (failed) this.show(`${failed} image(s) could not be described – see the messages below. The model of the provider must understand images.`, 'error');
+            if (failed) this.show(`${plural(failed, 'image')} could not be described – see the messages below. The model of the provider must understand images.`, 'error');
         },
         cancel () {
             this.stopped = true;
@@ -309,7 +311,7 @@ export default {
                 const out = await this.$plus.invoke('ai-assistant', 'alt:apply', this.site, [...byPost.values()]);
                 this.undoId = out.undoId;
                 this.savedAny = true;
-                this.show(`Saved ${out.images} alt text(s) in ${out.posts} post(s)/page(s)` +
+                this.show(`Saved ${plural(out.images, 'alt text')} in ${plural(out.posts, 'post or page', 'posts and pages')}` +
                     (out.skipped ? ` (${out.skipped} skipped – the post was changed meanwhile)` : '') + '. Use Preview or Sync to publish.');
                 await this.refreshStore();
                 this.states = {};
@@ -324,7 +326,7 @@ export default {
             try {
                 const out = await this.$plus.invoke('ai-assistant', 'alt:undo', this.undoId);
                 this.undoId = null;
-                this.show(`Restored ${out.posts} post(s)/page(s).`);
+                this.show(`Restored ${plural(out.posts, 'post or page', 'posts and pages')}.`);
                 await this.refreshStore();
                 await this.scan();
             } catch (e) {
@@ -347,28 +349,6 @@ export default {
 </script>
 
 <style>
-.plus-alt {
-    background: var(--bg-primary);
-    display: flex;
-    flex-direction: column;
-    inset: var(--topbar-height) 0 0 0;
-    position: fixed;
-    z-index: var(--layer-overlay);
-}
-
-.plus-alt-header {
-    align-items: center;
-    border-bottom: 1px solid var(--color-border-subtle);
-    display: flex;
-    gap: var(--space-4);
-    justify-content: space-between;
-    padding: var(--space-3) var(--space-4);
-}
-
-.plus-alt-title {
-    display: flex;
-    flex-direction: column;
-}
 
 .plus-alt-actions {
     align-items: center;
@@ -397,7 +377,7 @@ export default {
     gap: var(--space-3);
     min-height: 0;
     overflow-y: auto;
-    padding: var(--space-4);
+    padding: var(--space-6);
 }
 
 .plus-alt-empty {

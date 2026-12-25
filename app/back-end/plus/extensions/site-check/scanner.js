@@ -107,7 +107,7 @@ function scanHtml (html) {
 
                 ref('image', src);
                 srcset.forEach(c => ref('image', c.url, { srcset: true }));
-                page.images.push({ src: src || (srcset[0] && srcset[0].url) || '', alt: attr(node, 'alt'), srcset, role: attr(node, 'role') || '', hidden: attr(node, 'aria-hidden') === 'true' });
+                page.images.push({ src: src || (srcset[0] && srcset[0].url) || '', alt: attr(node, 'alt'), srcset, role: attr(node, 'role') || '', hidden: attr(node, 'aria-hidden') === 'true', lazy: attr(node, 'loading') === 'lazy' });
                 break;
             }
             case 'source':

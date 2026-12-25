@@ -21,6 +21,11 @@ const PAGINATION = /(^|\/)page\/\d+(\/|\.html$)/;
 
 const SEVERITY_ORDER = { error: 0, warning: 1, notice: 2 };
 
+/** The same for a photo, its thumbnail and its responsive versions */
+function photoKey (src) {
+    return String(src || '').replace(/[?#].*$/, '').replace(/\/responsive\//, '/').replace(/-thumbnail(?=\.\w+$)/, '').replace(/\.\w+$/, '');
+}
+
 function siteBase (domain) {
     const value = String(domain || '').trim();
 
@@ -216,12 +221,14 @@ function analyze ({ outputDir, domain, siteNoIndex = false, itemFor = () => null
 
         // ---- images ----
         const altMissing = new Map();
+        const described = new Set(page.images.filter(i => i.alt && i.alt.trim()).map(i => photoKey(i.src)));
 
         for (const img of page.images) {
             // Publii's editors insert alt="" by default, so an empty alt on a post image means "not described";
             // theme images (assets/) with alt="" are decorative on purpose
             const contentImage = /(^|\/)media\/(posts|files)\//.test(img.src);
-            const missing = img.alt === null || (contentImage && !img.alt.trim());
+            // – unless the same photo is described on the page: thumbnails under a slider
+            const missing = img.alt === null || (contentImage && !img.alt.trim() && !described.has(photoKey(img.src)));
 
             if (missing && !img.hidden && img.role !== 'presentation' && img.src && !altMissing.has(img.src)) altMissing.set(img.src, img.alt === null);
 
@@ -236,7 +243,8 @@ function analyze ({ outputDir, domain, siteNoIndex = false, itemFor = () => null
                 const file = local !== null && resolveFile(files, local);
 
                 if (file) {
-                    pageAssets.add(file);
+                    // photos of a gallery load while the visitor scrolls: not part of the weight of opening the page
+                    if (!img.lazy) pageAssets.add(file);
                     const size = fileSize(outputDir, file, sizes);
 
                     if (size > LIMITS.imageBytes) {
@@ -262,7 +270,7 @@ function analyze ({ outputDir, domain, siteNoIndex = false, itemFor = () => null
         const weight = [...pageAssets].reduce((sum, f) => sum + fileSize(outputDir, f, sizes), 0);
 
         if (weight > LIMITS.pageBytes) {
-            add('warning', 'page-heavy', rel, { size: weight, detail: `The page loads ${fmtSize(weight)} (HTML, styles, scripts, images).` });
+            add('warning', 'page-heavy', rel, { size: weight, detail: `Opening the page loads ${fmtSize(weight)} (HTML, styles, scripts, images; lazy images not counted).` });
         }
 
         if (isService) continue;

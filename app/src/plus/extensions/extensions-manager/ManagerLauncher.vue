@@ -4,7 +4,7 @@
             <strong>Catalog &amp; updates</strong>
             <span class="plus-em-launcher-text">
                 Publii Plus · install {{ context === 'theme' ? 'themes' : 'plugins' }} from catalogs or links, with a check before installing.
-                <strong v-if="updates">{{ updates }} update(s) available.</strong>
+                <strong v-if="updates">{{ updates }} {{ updates === 1 ? 'update' : 'updates' }} available.</strong>
             </span>
         </div>
         <div class="plus-em-launcher-buttons">

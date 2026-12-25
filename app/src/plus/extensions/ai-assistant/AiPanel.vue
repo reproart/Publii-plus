@@ -295,6 +295,7 @@
 </template>
 
 <script>
+import { plural } from '../../components/ask.js';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import { call, newRequestId } from './api';
@@ -456,7 +457,7 @@ export default {
                 this.postData.mainTag = main.id;
             }
 
-            if (!quiet) this.$bus.$emit('message-display', { message: `${names.length} tag(s) added.`, type: 'success', lifeTime: 3 });
+            if (!quiet) this.$bus.$emit('message-display', { message: `${plural(names.length, 'tag')} added.`, type: 'success', lifeTime: 3 });
         },
         async runDraft () {
             const task = this.fullPost ? 'post' : 'draft';

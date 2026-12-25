@@ -9,6 +9,7 @@
  *     type: 'product', enabled: true, urlPrefix: '/product/',
  *     tags: [{ slug: 'properties', names: { ru: 'Недвижимость', en: 'Properties' } }],   // added to every item
  *     terms: { 'product_cat:apartments-flats-properties': { action: 'tag', slug: 'apartments', names: {…} } | { action: 'featured' } | { action: 'skip' } },
+ *            (suggested: { en: '…' } – names from TranslatePress for languages without an own name)
  *     fields: { price: '_price', propertyStatus: { meta: 'status', values: { 'Доступный': 'available' } }, propertyRef: 'title' },
  *     stripRefFromTitle: true, introFromExcerpt: true, gallery: '_product_image_gallery'
  *   }, { type: 'page', only: [12, 34] }]          // pages: only the picked ones, they become posts (articles)
@@ -225,7 +226,7 @@ function presets (scanResult) {
                 if (tax === 'product_type' || tax === 'product_visibility' || /_tag$/.test(tax) && tax !== 'post_tag') terms[key] = { action: 'skip' };
                 else if (term.count >= t.published) terms[key] = { action: 'skip' };          // "all items" category
                 else if (/home|featured|front/.test(term.slug)) terms[key] = { action: 'featured' };
-                else terms[key] = { action: 'tag', slug: term.slug.replace(/-properties$/, ''), names: { [source]: prettyName(term.name) } };
+                else terms[key] = { action: 'tag', slug: term.slug.replace(/-properties$/, ''), names: { [source]: prettyName(term.name) }, suggested: Object.fromEntries(Object.entries(term.translations || {}).map(([l, n]) => [l, prettyName(n)])) };
             }
         }
 
@@ -319,7 +320,7 @@ function buildItems (model, mapping) {
 
                 if (!rule || rule.action === 'skip') continue;
                 if (rule.action === 'featured') flags.push('featured');
-                if (rule.action === 'tag') tags.push({ slug: rule.slug || term.slug, names: rule.names || { [mapping.sourceLanguage]: term.name } });
+                if (rule.action === 'tag') tags.push({ slug: rule.slug || term.slug, names: rule.names || { [mapping.sourceLanguage]: term.name }, suggested: rule.suggested || {} });
             }
 
             // pages: the address holds the parent pages, the header of the page becomes title and cover

@@ -61,6 +61,18 @@ describe('Publii Plus: site check – analysis', () => {
         assert.deepEqual(byCheck(issues, 'missing-file')[0].item, { type: 'post', id: 1, title: 'First post', editor: 'markdown' }, 'edit link for the post');
     });
 
+    it('thumbnails without alt are fine when the same photo is described on the page', () => {
+        const dir = site({
+            ...baseFiles(),
+            'media/posts/1/gallery/a.jpg': 'x', 'media/posts/1/gallery/a-thumbnail.jpg': 'x', 'media/posts/1/gallery/b.jpg': 'x', 'media/posts/1/gallery/b-thumbnail.jpg': 'x',
+            'index.html': page({ body: '<img src="media/posts/1/gallery/a.jpg" alt="Villa"><img src="media/posts/1/gallery/b.jpg" alt="">' +
+                '<a href="#x" id="x"><img src="media/posts/1/gallery/a-thumbnail.jpg" alt=""></a><img src="media/posts/1/gallery/b-thumbnail.jpg" alt="">' })
+        });
+        const { issues } = analyze({ outputDir: dir, domain: 'https://example.com/blog' });
+
+        assert.deepEqual(byCheck(issues, 'image-alt').map(i => i.target), ['media/posts/1/gallery/b.jpg', 'media/posts/1/gallery/b-thumbnail.jpg']);
+    });
+
     it('images: missing alt (decorative alt="" is fine), heavy files; heavy pages', () => {
         const dir = site({
             ...baseFiles(),
@@ -80,6 +92,9 @@ describe('Publii Plus: site check – analysis', () => {
         const big = Buffer.alloc(1200 * 1024);
         const dir2 = site({ ...baseFiles(), 'a.jpg': big, 'b.jpg': big, 'c.jpg': big, 'index.html': page({ body: '<img src="a.jpg" alt="a"><img src="b.jpg" alt="b"><img src="c.jpg" alt="c">' }) });
         assert.match(byCheck(analyze({ outputDir: dir2, domain: 'https://example.com/blog' }).issues, 'page-heavy')[0].detail, /3\.\d MB/);
+
+        const dir3 = site({ ...baseFiles(), 'a.jpg': big, 'b.jpg': big, 'c.jpg': big, 'index.html': page({ body: '<img src="a.jpg" alt="a"><img src="b.jpg" alt="b" loading="lazy"><img src="c.jpg" alt="c" loading="lazy">' }) });
+        assert.equal(byCheck(analyze({ outputDir: dir3, domain: 'https://example.com/blog' }).issues, 'page-heavy').length, 0, 'images that load while scrolling do not count');
     });
 
     it('SEO: titles, descriptions, H1, canonical, lang; service and pagination pages are skipped', () => {

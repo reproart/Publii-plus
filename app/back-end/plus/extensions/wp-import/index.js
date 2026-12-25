@@ -56,7 +56,7 @@ function mergeMapping (saved, preset) {
 
     const types = preset.types.map(p => {
         const s = (saved.types || []).find(t => t.type === p.type);
-        return s ? { ...p, ...s, ...(p.pages ? { pages: p.pages } : {}), terms: { ...p.terms, ...(s.terms || {}) }, languageFields: p.languageFields, count: p.count, label: p.label } : p;
+        return s ? { ...p, ...s, ...(p.pages ? { pages: p.pages } : {}), terms: { ...p.terms, ...Object.fromEntries(Object.entries(s.terms || {}).map(([key, rule]) => [key, { ...rule, suggested: (p.terms[key] || {}).suggested || {} }])) }, languageFields: p.languageFields, count: p.count, label: p.label } : p;
     });
     const languages = { ...preset.languages };
 
@@ -189,12 +189,12 @@ function createService ({ appDir, writerFor, sites = () => ({}), sitesDir, adopt
 
             if (running.has(site)) throw new Error('The import is already running.');
 
-            const progress = { phase: 'reading', done: 0, total: 0, title: '', lang: '' };
+            const progress = { phase: 'reading', done: 0, total: 0, title: '', lang: '', startedAt: 0, stopping: false };
             running.set(site, progress);
 
             const c = config(site);
             const state = loadState(site);
-            const entry = { at: now(), trigger, created: 0, updated: 0, unchanged: 0, edited: 0, errors: [], adopted: 0, redirects: 0, error: '' };
+            const entry = { at: now(), trigger, created: 0, updated: 0, unchanged: 0, edited: 0, errors: [], adopted: 0, renamedTags: 0, redirects: 0, error: '' };
 
             try {
                 const { model } = await load(c.dumpFile);
@@ -217,12 +217,19 @@ function createService ({ appDir, writerFor, sites = () => ({}), sitesDir, adopt
                 const langs = Object.entries(mapping.languages).filter(([, conf]) => conf.site);
 
                 progress.phase = 'writing';
+                progress.startedAt = now();
                 progress.total = items.reduce((n, i) => n + langs.filter(([lang]) => i.langs[lang]).length, 0);
 
                 const written = action => action === 'created' || action === 'updated';
                 const actions = {};   // what this run did: item → language → action
 
                 for (const item of items) {
+                    // stopped by the user: between two items, so no post is left half-written
+                    if (progress.stopping) {
+                        entry.stopped = true;
+                        break;
+                    }
+
                     for (const [lang, conf] of langs) {
                         if (!item.langs[lang]) continue;
 
@@ -252,6 +259,11 @@ function createService ({ appDir, writerFor, sites = () => ({}), sitesDir, adopt
                     }
 
                     writeJson(stateFile(site), state);
+                }
+
+                // tags that got the main language's name in another language website earlier, and nobody renamed since
+                for (const [lang, conf] of langs) {
+                    if (lang !== mapping.sourceLanguage) entry.renamedTags += writer.renameTags({ site: conf.site, lang, sourceLang: mapping.sourceLanguage, items });
                 }
 
                 // the imported translations count as up to date in the Translations extension
@@ -311,6 +323,20 @@ function createService ({ appDir, writerFor, sites = () => ({}), sitesDir, adopt
             }
 
             return entry;
+        },
+
+        /** Stop after the item being written; the next run goes on with the rest */
+        cancel (site) {
+            const progress = running.get(safeSite(site));
+
+            if (progress) progress.stopping = true;
+            return !!progress;
+        },
+
+        // for tests: the parsed dump, and a new scan of the same model
+        load,
+        forget () {
+            if (cached) cached = { ...cached, scan: scan(cached.model) };
         },
 
         redirects (site) {
@@ -430,6 +456,7 @@ module.exports = {
         ctx.handle('save', (e, site, settings) => service.save(site, settings || {}));
         ctx.handle('status', (e, site) => service.status(site));
         ctx.handle('run', (e, site, options) => service.run(site, options || {}));
+        ctx.handle('cancel', (e, site) => service.cancel(site));
         ctx.handle('redirects', (e, site) => service.redirects(site));
         ctx.handle('storeData', (e, site) => withSite(safeSite(site), () => data.storeData(site)));
         ctx.handle('choose-file', async () => {

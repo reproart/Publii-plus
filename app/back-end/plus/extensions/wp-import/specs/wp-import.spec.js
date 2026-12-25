@@ -119,7 +119,7 @@ describe('Publii Plus: WordPress import – scan and conversion', () => {
         assert.deepEqual(p.fields, { price: '_price', propertyRef: 'title', propertyStatus: { meta: 'status', values: {} } });
         assert.equal(p.terms['product_cat:all-properties'].action, 'skip');
         assert.equal(p.terms['product_cat:home-recommend-cats'].action, 'featured');
-        assert.deepEqual(p.terms['product_cat:apartments-flats-properties'], { action: 'tag', slug: 'apartments-flats', names: { ru: 'Квартиры / апартаменты' } });
+        assert.deepEqual(p.terms['product_cat:apartments-flats-properties'], { action: 'tag', slug: 'apartments-flats', names: { ru: 'Квартиры / апартаменты' }, suggested: {} });
         assert.equal(p.terms['product_tag:купить'].action, 'skip');
         assert.equal(p.urlPrefix, '/product/');
     });
@@ -456,5 +456,55 @@ describe('Publii Plus: WordPress import – writing into Publii websites', () =>
         const kept = await writer.writeItem({ item, lang: 'ru', site: 'ru', sourceLang: 'ru', entry: first.entry });
         assert.equal(kept.action, 'edited');
         assert.match(kept.errors[0], /^1 image\(s\) are missing/);
+    });
+
+    it('stops between two items on request; the next run goes on', async () => {
+        const t = setup();
+        const file = dumpFile();
+        const s = await t.service.scan('ru', file);
+
+        s.mapping.languages.en.site = '';
+        t.service.save('ru', { dumpFile: file, mapping: s.mapping, langPaths: s.langPaths, writeRedirects: false });
+        assert.equal(t.service.cancel('ru'), false, 'nothing is running');
+
+        const update = t.data.updatePost;
+        t.data.updatePost = (...args) => { t.service.cancel('ru'); return update(...args); };
+        const stopped = await t.service.run('ru');
+        assert.deepEqual([stopped.stopped, stopped.created, stopped.errors.length], [true, 1, 0]);
+        assert.equal(t.service.status('ru').running, null);
+
+        t.data.updatePost = update;
+        const rest = await t.service.run('ru');
+        assert.deepEqual([rest.stopped, rest.created, rest.unchanged], [undefined, 2, 1]);
+    });
+
+    it('names of categories from TranslatePress: new tags get them, tags created with the wrong name are renamed, posts stay', async () => {
+        const t = setup();
+        const file = dumpFile();
+        const s = await t.service.scan('ru', file);
+        const key = 'product_cat:apartments-flats-properties';
+
+        s.mapping.languages.en.site = 'en';
+        t.service.save('ru', { dumpFile: file, mapping: s.mapping, langPaths: s.langPaths, writeRedirects: false });
+        await t.service.run('ru');
+
+        const name = () => t.dbs.get('en').prepare("SELECT name FROM tags WHERE slug = 'apartments-flats'").get().name;
+        const source = s.mapping.types[0].terms[key].names.ru;
+        assert.equal(name(), source, 'no translation known');
+
+        // the same website with a TranslatePress dictionary
+        const { model } = await t.service.load(file);
+        const { phraseKey: k } = require('../model');
+        model.dictionaries.en = new Map([[k([...model.posts.values()].flatMap(p => model.terms(p.ID)).find(x => x.slug === 'apartments-flats-properties').name), 'APARTMENTS / FLATS']]);
+        t.service.forget();
+
+        const again = await t.service.run('ru');
+        assert.deepEqual([again.renamedTags, again.updated, again.unchanged], [1, 0, 6]);
+        assert.equal(name(), 'Apartments / flats');
+
+        // a name given by the user stays
+        t.dbs.get('en').prepare("UPDATE tags SET name = 'Flats' WHERE slug = 'apartments-flats'").run();
+        assert.equal((await t.service.run('ru')).renamedTags, 0);
+        assert.equal(name(), 'Flats');
     });
 });
