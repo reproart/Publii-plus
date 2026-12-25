@@ -148,6 +148,20 @@ describe('Publii Plus: translations – pieces of the text', () => {
         assert.deepEqual(linkedFiles(text + ' #INTERNAL_LINK#/file/media/files/../../db.sqlite'), ['media/files/My guide.pdf']);
     });
 
+    it('galleries and maps stay out of the model; every different alt text of their photos is translated once', () => {
+        const fig = (n, alt) => `<figure class="gallery__item"><a href="#DOMAIN_NAME#gallery/${n}.jpg" data-size="9x6"><img src="#DOMAIN_NAME#gallery/${n}-thumbnail.jpg" alt="${alt}" height="4" width="7" /></a></figure>`;
+        const gallery = (a, b) => `<div class="gallery" data-is-empty="false" data-columns="3">${fig('v1', a)}${fig('v2', a)}${fig('v3', b)}${fig('v4', '')}</div>`;
+        const text = `<p>Дом</p>\n${gallery('Вилла &quot;Море&quot;', 'Бассейн')}\n<p>[map lat=34.7 lng=32.4 zoom=15]</p>\n<pre><img alt="Код"></pre>`;
+        const s = segment(text, 'tinymce');
+
+        assert.deepEqual(s.pieces, ['<p>Дом</p>', 'Вилла &quot;Море&quot;', 'Бассейн']);
+        assert.equal(s.rebuild(s.pieces), text);
+        assert.equal(s.rebuild(['<p>House</p>', 'The "Sea" villa', 'Pool']), text.replace('Дом', 'House').replace(/Вилла &quot;Море&quot;/g, 'The &quot;Sea&quot; villa').replace('Бассейн', 'Pool'));
+        // text for readers inside a shortcode is still translated
+        assert.equal(segment('<p>[contact-form message="Здравствуйте"]</p>', 'tinymce').pieces.length, 1);
+        assert.equal(segment('[контакты](https://a.example)', 'markdown').pieces.length, 1);
+    });
+
     it('translates in batches and falls back to single pieces when the model merges them', async () => {
         assert.deepEqual(batches(['a'.repeat(3000), 'b'.repeat(3000), 'c']), [[0], [1, 2]]);
 

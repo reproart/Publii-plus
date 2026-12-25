@@ -73,7 +73,7 @@ async function pool (list, limit, fn) {
  * @param {function} o.fileExists   (site, postId, relPath) → boolean
  */
 function createWriter ({ withSite, data, uploadImage, fetchImage, fileExists = () => true, now = () => Date.now(), concurrency = 4 }) {
-    async function image (site, postId, cache, url, type, alt, errors) {
+    async function image (site, postId, cache, url, type, alt, errors, uniqueName = n => n) {
         const key = type + ' ' + url;
         const known = cache[key];
 
@@ -82,7 +82,7 @@ function createWriter ({ withSite, data, uploadImage, fetchImage, fileExists = (
         try {
             const buffer = await fetchImage(url);
             const name = decodeURIComponent(path.posix.basename(new URL(url).pathname)) || 'image.jpg';
-            const saved = await uploadImage(site, postId, buffer, name, type);
+            const saved = await uploadImage(site, postId, buffer, uniqueName(name), type);
 
             cache[key] = saved;
             return { ...saved, alt };
@@ -93,16 +93,25 @@ function createWriter ({ withSite, data, uploadImage, fetchImage, fileExists = (
     }
 
     /**
+     * onCreated(entry) is called as soon as the post exists: saved by the caller, so an interrupted import goes on
+     * with this post next time instead of creating it again.
      * @returns {Promise<{ action: 'created'|'updated'|'unchanged'|'edited', entry, errors: string[] }>}
      */
-    async function writeItem ({ item, lang, site, sourceLang, entry, force = false }) {
+    async function writeItem ({ item, lang, site, sourceLang, entry, force = false, onCreated = () => {} }) {
         const l = item.langs[lang];
         const errors = [];
         const contentHash = hash([l, item.viewSettings, item.flags, item.tags, item.featured, item.gallery, item.created]);
         const current = entry && entry.postId ? withSite(site, () => data.exists(site, entry.postId) ? data.modifiedAt(site, entry.postId) : null) : null;
 
-        if (current !== null && !force) {
-            if (current > (entry.modified || 0) + EDIT_TOLERANCE) return { action: 'edited', entry, errors };
+        if (current !== null && !force && !entry.incomplete) {
+            if (current > (entry.modified || 0) + EDIT_TOLERANCE) {
+                // edited in Publii while some images had failed: it is kept, but the gap must not go unnoticed
+                const wanted = [item.featured && 'featuredImages ' + item.featured.url, ...item.gallery.map(g => 'galleryImages ' + g.url), ...(l.images || []).map(src => 'contentImages ' + src)].filter(Boolean);
+                const missing = new Set(wanted.filter(key => !(entry.images || {})[key])).size;
+
+                if (missing) errors.push(`${missing} image(s) are missing, but the post was edited in Publii and is kept. Ask the AI agent to add the missing photos from the old website.`);
+                return { action: 'edited', entry, errors };
+            }
             if (entry.hash === contentHash) return { action: 'unchanged', entry, errors };
         }
 
@@ -118,13 +127,25 @@ function createWriter ({ withSite, data, uploadImage, fetchImage, fileExists = (
                 status: 'draft',
                 creationDate: item.created
             }).id);
+            onCreated({ postId, hash: '', images: {}, modified: 0, incomplete: true });
         }
+
+        // Publii picks a free file name before it copies the file, so equal names must not be uploaded at the same time
+        const names = new Set();
+        const uniqueName = name => {
+            const { name: base, ext } = path.posix.parse(name);
+            let candidate = name;
+
+            for (let n = 2; names.has(candidate.toLowerCase()); n++) candidate = `${base}-${n}${ext}`;
+            names.add(candidate.toLowerCase());
+            return candidate;
+        };
 
         const cache = created ? {} : { ...((entry && entry.images) || {}) };
         // WordPress alt texts are in the main language: other languages get the post title
         const altOf = alt => (lang === sourceLang && alt) ? alt : l.title;
         const featured = item.featured ? await image(site, postId, cache, item.featured.url, 'featuredImages', altOf(item.featured.alt), errors) : null;
-        const uploaded = await pool(item.gallery, concurrency, g => image(site, postId, cache, g.url, 'galleryImages', altOf(g.alt), errors));
+        const uploaded = await pool(item.gallery, concurrency, g => image(site, postId, cache, g.url, 'galleryImages', altOf(g.alt), errors, uniqueName));
         const gallery = uploaded.filter(Boolean).map(img => ({
             full: '#DOMAIN_NAME#' + img.filename,
             thumb: '#DOMAIN_NAME#' + (img.thumb || img.filename),
@@ -140,7 +161,7 @@ function createWriter ({ withSite, data, uploadImage, fetchImage, fileExists = (
             if (img) html = html.split(src).join('#DOMAIN_NAME#' + img.filename);
         }
 
-        const modified = withSite(site, db => {
+        const { modified, slug } = withSite(site, db => {
             const tags = ensureTags(db, item.tags, lang, sourceLang);
 
             data.updatePost(site, postId, {
@@ -157,13 +178,14 @@ function createWriter ({ withSite, data, uploadImage, fetchImage, fileExists = (
 
             if (featured) data.setFeaturedImage(site, postId, { filename: featured.filename, alt: featured.alt, caption: '', credits: '' });
 
-            return data.modifiedAt(site, postId);
+            const row = db.prepare('SELECT slug FROM posts WHERE id = @id').get({ id: postId });
+            return { modified: data.modifiedAt(site, postId), slug: (row && row.slug) || item.slug };
         });
 
         return {
             action: created ? 'created' : 'updated',
             errors,
-            entry: { postId, hash: errors.length ? '' : contentHash, images: cache, modified, writtenAt: now() }
+            entry: { postId, slug, hash: errors.length ? '' : contentHash, images: cache, modified, writtenAt: now() }
         };
     }
 

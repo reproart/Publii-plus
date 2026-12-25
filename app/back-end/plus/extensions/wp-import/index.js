@@ -105,6 +105,14 @@ function createService ({ appDir, writerFor, sites = () => ({}), sitesDir, adopt
         return out;
     }
 
+    /** URL settings of a language website (pretty URLs, prefixes) */
+    function siteUrls (site) {
+        const saved = (readJson(path.join(sitesDir || '', safeSite(site), 'input', 'config', 'site.config.json'), {}).advanced || {}).urls || {};
+
+        // Publii's defaults (AST.currentSite.config.js) for settings the website has never saved
+        return { cleanUrls: false, postsPrefix: '', tagsPrefix: 'tags', tagsPrefixAfterPostsPrefix: false, ...saved };
+    }
+
     function itemsOf (model, mapping) {
         return buildItems(model, mapping);
     }
@@ -145,6 +153,8 @@ function createService ({ appDir, writerFor, sites = () => ({}), sitesDir, adopt
                 uploadsDir: c.uploadsDir,
                 writeRedirects: c.writeRedirects !== false,
                 preview: summary(items, mapping),
+                // said openly: these stay in WordPress
+                notImported: result.types.filter(t => !mapping.types.some(m => m.type === t.type)).map(t => ({ type: t.type, label: t.label, count: t.published })),
                 sample: items.slice(0, 3).map(i => ({ key: i.key, slug: i.slug, viewSettings: i.viewSettings, tags: i.tags.map(t => t.slug), flags: i.flags, gallery: i.gallery.length, titles: Object.fromEntries(Object.entries(i.langs).map(([k, v]) => [k, v.title])) }))
             };
         },
@@ -219,7 +229,10 @@ function createService ({ appDir, writerFor, sites = () => ({}), sitesDir, adopt
                         const old = (state.items[item.key] || {})[lang];
 
                         try {
-                            const result = await writer.writeItem({ item, lang, site: conf.site, sourceLang: mapping.sourceLanguage, entry: old, force });
+                            const result = await writer.writeItem({ item, lang, site: conf.site, sourceLang: mapping.sourceLanguage, entry: old, force, onCreated: e => {
+                                state.items[item.key] = { ...(state.items[item.key] || {}), [lang]: e };
+                                writeJson(stateFile(site), state);
+                            } });
 
                             entry[result.action]++;
                             state.items[item.key] = { ...(state.items[item.key] || {}), [lang]: result.entry };
@@ -255,7 +268,14 @@ function createService ({ appDir, writerFor, sites = () => ({}), sitesDir, adopt
 
                 // redirects of every imported item (not only this run)
                 const all = itemsOf(model, mapping).filter(i => state.items[i.key]);
-                const text = redirects(all, { langPaths: defaultLangPaths(mapping, c.langPaths) });
+                const urls = Object.fromEntries(langs.map(([lang, conf]) => [lang, siteUrls(conf.site)]));
+                const text = redirects(all, {
+                    langPaths: defaultLangPaths(mapping, c.langPaths),
+                    urls,
+                    slugOf: (item, lang) => ((state.items[item.key] || {})[lang] || {}).slug || item.slug,
+                    mapping,
+                    bases: cached.scan.site.taxonomyBases
+                });
 
                 entry.redirects = text.split('\n').filter(l => / 301$/.test(l)).length;
                 state.redirects = text;
@@ -284,7 +304,7 @@ function createService ({ appDir, writerFor, sites = () => ({}), sitesDir, adopt
 }
 
 /** Image source for the writer: download (cached) or a local copy of wp-content/uploads */
-function createImageFetcher ({ cacheDir, source = 'download', uploadsDir = '', fetchImpl = globalThis.fetch }) {
+function createImageFetcher ({ cacheDir, source = 'download', uploadsDir = '', fetchImpl = globalThis.fetch, wait = ms => new Promise(resolve => setTimeout(resolve, ms)) }) {
     return async function fetchImage (url) {
         if (source === 'folder' && uploadsDir) {
             const m = /\/wp-content\/uploads\/(.+)$/.exec(new URL(url).pathname);
@@ -301,7 +321,10 @@ function createImageFetcher ({ cacheDir, source = 'download', uploadsDir = '', f
 
         let lastError = null;
 
-        for (let attempt = 0; attempt < 3; attempt++) {
+        for (let attempt = 0; attempt < 5; attempt++) {
+            // a live server under load answers 429/503: give it time instead of losing the photo
+            if (attempt) await wait(1000 * 2 ** attempt);
+
             try {
                 const res = await fetchImpl(url, { signal: AbortSignal.timeout(60000), headers: { 'User-Agent': 'Publii Plus WordPress import' } });
 
@@ -316,7 +339,7 @@ function createImageFetcher ({ cacheDir, source = 'download', uploadsDir = '', f
                 return buffer;
             } catch (e) {
                 lastError = e;
-                if (/HTTP 4\d\d/.test(e.message)) break;
+                if (/HTTP 4\d\d/.test(e.message) && !/HTTP (408|425|429)/.test(e.message)) break;
             }
         }
 

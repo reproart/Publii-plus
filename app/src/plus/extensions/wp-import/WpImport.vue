@@ -222,6 +222,9 @@
                             </tr>
                         </tbody>
                     </table>
+                    <p
+                        v-if="info.notImported && info.notImported.length"
+                        class="plus-wp-warning">Not imported: {{ info.notImported.map(t => t.count + ' × ' + t.label).join(', ') }}. Check whether they hold texts you need (articles are often pages) and create them in Publii.</p>
                     <p class="plus-wp-muted">Saving the settings updates the preview.</p>
                     <ul class="plus-wp-sample">
                         <li

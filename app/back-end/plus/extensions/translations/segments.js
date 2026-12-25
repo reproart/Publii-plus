@@ -5,6 +5,7 @@
  *
  *   markdown    paragraphs / blocks separated by blank lines; fenced code blocks are kept
  *   tinymce     HTML split at top-level element boundaries (pieces up to ~4000 characters); <pre> kept
+ *   both        parts without text (galleries, [map …]) are kept; only the alt texts of their images are translated
  *   blockeditor text fields of the blocks: paragraph, header, list, quote, table cells, image/gallery
  *               captions and alt texts, table of contents, HTML blocks; code, embeds, separators kept
  */
@@ -12,7 +13,28 @@
 const MAX_PIECE = 4000;
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 
-const hasText = s => /[\p{L}]/u.test(String(s || '').replace(/<[^>]*>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' '));
+// [map lat=1 lng=2 zoom=15]: only unquoted values, so no text for readers ([contact-form message="…"] has some)
+const PLAIN_SHORTCODE = /\[[a-z][\w-]*(?:\s+[\w-]+=[^\s"'\]]+)+\s*\]/gi;
+const hasText = s => /[\p{L}]/u.test(String(s || '').replace(/<[^>]*>/g, ' ').replace(/&[a-z#0-9]+;/gi, ' ').replace(PLAIN_SHORTCODE, ' '));
+
+const ALT = /(<img\b[^>]*?\salt=")([^"]*)(")/gi;
+const isCode = text => /^\s*(?:<(?:pre|script|style|code)\b|```|~~~)/i.test(text);
+const attrValue = v => String(v).replace(/<[^>]*>/g, '').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/\s+/g, ' ').trim();
+
+/**
+ * Alt texts of images outside the translated parts (a gallery is markup only, the model does not need to see it):
+ * every different text once – photos of a gallery often share it.
+ */
+function altTexts (parts) {
+    const found = new Set();
+
+    for (const p of parts) {
+        if (p.translate || isCode(p.text)) continue;
+        for (const m of p.text.matchAll(ALT)) if (hasText(m[2])) found.add(m[2]);
+    }
+
+    return [...found];
+}
 
 /** Markdown: [{ text, translate }] parts whose concatenation is the original text */
 function markdownParts (text) {
@@ -211,10 +233,13 @@ function segment (text, editor) {
     const parts = editor === 'markdown' ? markdownParts(text) : htmlParts(text);
     const index = parts.map((p, i) => (p.translate ? i : -1)).filter(i => i > -1);
 
+    const alts = altTexts(parts);
+
     return {
-        pieces: index.map(i => parts[i].text),
+        pieces: [...index.map(i => parts[i].text), ...alts],
         rebuild: translated => {
-            const out = parts.map(p => p.text);
+            const altOf = new Map(alts.map((alt, i) => [alt, attrValue(translated[index.length + i])]));
+            const out = parts.map(p => p.translate || isCode(p.text) ? p.text : p.text.replace(ALT, (m, before, alt, after) => before + (altOf.get(alt) || alt) + after));
             index.forEach((partIndex, i) => { out[partIndex] = translated[i]; });
             return out.join('');
         }

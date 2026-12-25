@@ -4,7 +4,8 @@
  * "is-page" + input/config/pages.config.json hierarchy), site settings (input/config/site.config.json, a safe
  * subset) and redirects (input/root-files/_redirects, the agent's block between markers).
  *
- * Every write returns what is needed to undo it. The renderer reloads the website after these changes (agent
+ * Several changes can be proposed at once and approved one by one, so apply() works on the file as it is at that
+ * moment (never on a copy from the proposal), and undo() takes back only its own change. The renderer reloads the website after these changes (agent
  * refresh kind "site"), so Publii's screens do not save stale copies over them.
  */
 const fs = require('fs');
@@ -57,6 +58,14 @@ function restore (file, content) {
     }
 }
 
+let lastItemId = 0;
+
+/** Menu item ids are unique across all menus (Publii finds items by id), also for menus built in the same millisecond */
+function nextItemId () {
+    lastItemId = Math.max(lastItemId + 1, Date.now() * 100);
+    return lastItemId;
+}
+
 function createSiteTools ({ app, data }) {
     const input = site => path.join(app.sitesDir, site, 'input');
     const file = (site, ...parts) => path.join(input(site), ...parts);
@@ -105,6 +114,9 @@ function createSiteTools ({ app, data }) {
             label: i.label,
             type: i.type,
             link: i.link,
+            ...(i.title ? { title: i.title } : {}),
+            ...(i.rel ? { rel: i.rel } : {}),
+            ...(i.cssClass ? { css_class: i.cssClass } : {}),
             ...(titleOf(site, i.type, i.link) ? { target_title: titleOf(site, i.type, i.link) } : {}),
             ...(i.target && i.target !== '_self' ? { target: i.target } : {}),
             ...(i.isHidden ? { hidden: true } : {}),
@@ -121,8 +133,6 @@ function createSiteTools ({ app, data }) {
     function buildItems (site, items, depth = 0) {
         if (!Array.isArray(items)) throw new Error('items must be a list.');
         if (depth > 4) throw new Error('Menus can be at most 5 levels deep.');
-
-        let n = 0;
 
         return items.map(item => {
             const type = String(item.type || '');
@@ -149,7 +159,7 @@ function createSiteTools ({ app, data }) {
             if (!label && type !== 'separator') throw new Error('Every menu item needs a label.');
 
             return {
-                id: Date.now() * 100 + depth * 10000 + (n++),
+                id: nextItemId(),
                 label,
                 title: String(item.title || ''),
                 type,
@@ -164,41 +174,66 @@ function createSiteTools ({ app, data }) {
     }
 
     function planMenu (site, { menu, position, items, remove = false }) {
-        const path_ = file(site, 'config', 'menu.config.json');
-        const before = snapshot(path_);
-        const menus = readJson(path_, []);
-        const list = Array.isArray(menus) ? menus : [];
+        const menuPath = file(site, 'config', 'menu.config.json');
+        const load = () => { const m = readJson(menuPath, []); return Array.isArray(m) ? m : []; };
+        const wanted = String(menu || '').trim();
+        const find = list => list.findIndex(m => String(m.name).toLowerCase() === wanted.toLowerCase());
         const { defaults } = themeInfo(site);
         const positions = Object.keys(defaults.menus || {});
-        const index = typeof menu === 'number' ? menu : list.findIndex(m => String(m.name).toLowerCase() === String(menu || '').toLowerCase());
-        const existing = index >= 0 ? list[index] : null;
-        const name = existing ? existing.name : String(menu || '').trim();
 
-        if (!name) throw new Error('Give the menu name.');
+        if (!wanted) throw new Error('Give the menu name.');
         if (position && !positions.includes(position)) throw new Error(`Unknown menu position "${position}" (the theme has: ${positions.join(', ') || 'none'}).`);
+        if (remove && find(load()) < 0) throw new Error(`There is no menu "${wanted}".`);
 
-        const next = list.map(m => ({ ...m }));
+        const built = remove ? null : buildItems(site, items || []);
 
-        if (remove) {
-            if (!existing) throw new Error(`There is no menu "${menu}".`);
-            next.splice(index, 1);
-        } else {
-            const built = buildItems(site, items || []);
-            const entry = { ...(existing || {}), name, position: position !== undefined ? position : (existing ? existing.position : ''), items: built };
+        /** → { next, old: the menu before, freed: [names of menus that lost the position] } */
+        function change (list) {
+            const index = find(list);
+            const old = index >= 0 ? list[index] : null;
+            const next = list.map(m => ({ ...m }));
+            const freed = [];
+
+            if (remove) {
+                if (old) next.splice(index, 1);
+                return { next, old, freed };
+            }
+
+            const entry = { ...(old || {}), name: old ? old.name : wanted, position: position !== undefined ? position : (old ? old.position || '' : ''), items: built };
 
             // one menu per position: another menu there loses it
-            if (entry.position) for (const m of next) if (m !== existing && m.position === entry.position) m.position = '';
-            if (existing) next[index] = entry;
+            next.forEach((m, i) => { if (entry.position && i !== index && m.position === entry.position) { m.position = ''; freed.push(m.name); } });
+
+            if (index >= 0) next[index] = entry;
             else next.push(entry);
+            return { next, old, freed, freedPosition: entry.position };
         }
 
+        const preview = change(load());
+        let done = null;
+
         return {
-            before,
-            next,
-            created: !existing && !remove,
-            name,
-            apply: () => writeJson(path_, next),
-            undo: () => restore(path_, before)
+            next: preview.next,
+            created: !preview.old && !remove,
+            name: preview.old ? preview.old.name : wanted,
+            apply () {
+                done = change(load());
+                writeJson(menuPath, done.next);
+            },
+            undo () {
+                const list = load();
+                const index = find(list);
+
+                if (done.old) {
+                    if (index >= 0) list[index] = done.old;
+                    else list.push(done.old);
+                } else if (index >= 0) {
+                    list.splice(index, 1);
+                }
+
+                for (const m of list) if (done.freed.includes(m.name) && !m.position && !list.some(x => x.position === done.freedPosition)) m.position = done.freedPosition;
+                writeJson(menuPath, list);
+            }
         };
     }
 
@@ -257,7 +292,7 @@ function createSiteTools ({ app, data }) {
      * media/website by `fetchImage`) or a file name already in media/website; '' clears.
      */
     async function planTheme (site, values, { fetchImage = null } = {}) {
-        const { theme, options, saved } = themeOptions(site);
+        const { theme, options } = themeOptions(site);
         const byName = new Map(options.map(o => [o.name, o]));
         const changes = [];
 
@@ -289,14 +324,24 @@ function createSiteTools ({ app, data }) {
 
         const configPath = file(site, 'config', 'theme.config.json');
         const backupPath = file(site, 'config', `theme.${theme}.config.json`);
-        const before = { config: snapshot(configPath), backup: snapshot(backupPath) };
+        const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
+        let before = null;   // [{ scope, name, had, value }]
+        let hadFile = true;
+
+        function edit (change) {
+            const next = readJson(configPath, {});
+            change(next);
+            writeJson(configPath, next);
+            writeJson(backupPath, next);
+        }
 
         return {
             theme,
             changes,
             async apply () {
-                const next = JSON.parse(JSON.stringify(saved && typeof saved === 'object' ? saved : {}));
+                const values_ = [];
 
+                // downloads first: the file is read and written in one go afterwards
                 for (const c of changes) {
                     let value = c.value;
 
@@ -305,17 +350,27 @@ function createSiteTools ({ app, data }) {
                         value = c.option.type === 'upload' ? 'media/website/' + uploaded.filename : uploaded.filename;
                     }
 
-                    next[c.option.scope] = next[c.option.scope] || {};
-                    next[c.option.scope][c.option.name] = value;
+                    values_.push({ scope: c.option.scope, name: c.option.name, value });
                 }
 
-                writeJson(configPath, next);
-                writeJson(backupPath, next);
-                return next;
+                hadFile = fs.existsSync(configPath);
+                edit(next => {
+                    before = values_.map(v => ({ scope: v.scope, name: v.name, had: has(next[v.scope], v.name), value: has(next[v.scope], v.name) ? next[v.scope][v.name] : undefined }));
+                    for (const v of values_) { next[v.scope] = next[v.scope] || {}; next[v.scope][v.name] = v.value; }
+                });
             },
             undo () {
-                restore(configPath, before.config);
-                restore(backupPath, before.backup);
+                let empty = false;
+
+                edit(next => {
+                    for (const b of before) {
+                        if (b.had) next[b.scope][b.name] = b.value;
+                        else if (next[b.scope]) delete next[b.scope][b.name];
+                    }
+                    empty = Object.values(next).every(v => v && typeof v === 'object' && !Object.keys(v).length);
+                });
+
+                if (!hadFile && empty) { restore(configPath, null); restore(backupPath, null); }
             }
         };
     }
@@ -422,6 +477,16 @@ function createSiteTools ({ app, data }) {
         writeJson(file(site, 'config', 'pages.config.json'), nodes);
     }
 
+    /** Take a page out of the hierarchy; its subpages move up to its place */
+    function removeFromHierarchy (site, id) {
+        const walk = list => (list || []).filter(Boolean).flatMap(n => {
+            const subpages = walk(n.subpages);
+            return Number(n.id) === Number(id) ? subpages : [{ ...n, subpages }];
+        });
+
+        writeHierarchy(site, walk(hierarchy(site)));
+    }
+
     function setParent (site, id, parent) {
         writeHierarchy(site, moveInHierarchy(hierarchy(site), Number(id), parent));
     }
@@ -446,7 +511,6 @@ function createSiteTools ({ app, data }) {
 
     function planSiteSettings (site, { fields = {}, seo = {} }) {
         const configPath = file(site, 'config', 'site.config.json');
-        const before = snapshot(configPath);
         const c = readJson(configPath, null);
 
         if (!c) throw new Error('The website settings cannot be read.');
@@ -490,10 +554,28 @@ function createSiteTools ({ app, data }) {
 
         if (!changed.length) throw new Error('Nothing to change: the values are already set.');
 
+        let before = null;
+        const target = (config, key) => {
+            if (!key.startsWith('seo.')) return [config, key];
+            config.advanced = config.advanced || {};
+            return [config.advanced, key.slice(4)];
+        };
+        const edit = change => {
+            const config = readJson(configPath, null);
+            if (!config) throw new Error('The website settings cannot be read.');
+            change(config);
+            writeJson(configPath, config);
+        };
+
         return {
             changed,
-            apply: () => writeJson(configPath, next),
-            undo: () => restore(configPath, before)
+            apply: () => edit(config => {
+                before = changed.map(x => { const [o, k] = target(config, x.key); return { key: x.key, had: Object.prototype.hasOwnProperty.call(o, k), value: o[k] }; });
+                for (const x of changed) { const [o, k] = target(config, x.key); o[k] = x.to; }
+            }),
+            undo: () => edit(config => {
+                for (const b of before) { const [o, k] = target(config, b.key); if (b.had) o[k] = b.value; else delete o[k]; }
+            })
         };
     }
 
@@ -505,9 +587,8 @@ function createSiteTools ({ app, data }) {
         return lines.slice(0, 400).map(l => { const [from, to, status] = l.split(/\s+/); return { from, to, status: status || '301' }; });
     }
 
-    function planRedirects (site, rules, { replaceAll = false } = {}) {
+    function planRedirects (site, rules) {
         const redirectsPath = file(site, 'root-files', '_redirects');
-        const before = snapshot(redirectsPath);
 
         if (!Array.isArray(rules)) throw new Error('rules must be a list.');
 
@@ -522,33 +603,37 @@ function createSiteTools ({ app, data }) {
             return `${from}  ${to}  ${status}`;
         });
 
-        const block = clean.length ? `${MARK_START}\n${clean.join('\n')}\n${MARK_END}\n` : '';
-        let text = before || '';
+        const bounds = text => { const start = text.indexOf(MARK_START); const end = text.indexOf(MARK_END); return start >= 0 && end > start ? [start, end + MARK_END.length] : null; };
+        const currentBlock = text => { const b = bounds(text); return b ? text.slice(b[0], b[1]) + '\n' : ''; };
 
-        if (replaceAll) {
-            text = block;
-        } else {
-            const start = text.indexOf(MARK_START);
-            const end = text.indexOf(MARK_END);
+        /** The file with the agent's block replaced; the other lines stay as they are */
+        function withBlock (text, block) {
+            const b = bounds(text);
 
-            if (start >= 0 && end > start) text = text.slice(0, start) + block + text.slice(end + MARK_END.length).replace(/^\n/, '');
-            else if (block) text = (text.trim() ? text.replace(/\s*$/, '\n\n') : '') + block;
+            if (b) return text.slice(0, b[0]).replace(block ? /$^/ : /\n+$/, '\n') + block + text.slice(b[1]).replace(/^\n/, '');
+            return block ? (text.trim() ? text.replace(/\s*$/, '\n\n') : '') + block : text;
         }
+
+        const write = text => restore(redirectsPath, text.trim() ? text : null);
+        const block = clean.length ? `${MARK_START}\n${clean.join('\n')}\n${MARK_END}\n` : '';
+        let oldBlock = '';
 
         return {
             lines: clean,
-            text,
-            apply: () => {
-                if (text.trim()) { fs.mkdirSync(path.dirname(redirectsPath), { recursive: true }); fs.writeFileSync(redirectsPath, text); } else if (fs.existsSync(redirectsPath)) fs.unlinkSync(redirectsPath);
+            text: withBlock(snapshot(redirectsPath) || '', block),
+            apply () {
+                const text = snapshot(redirectsPath) || '';
+                oldBlock = currentBlock(text);
+                write(withBlock(text, block));
             },
-            undo: () => restore(redirectsPath, before)
+            undo: () => write(withBlock(snapshot(redirectsPath) || '', oldBlock))
         };
     }
 
     return {
         readMenus, planMenu,
         themeOptions, planTheme,
-        listPages, checkTemplate, checkParent, setParent, writeHierarchy, hierarchy, moveInHierarchy, parentsMap,
+        listPages, checkTemplate, checkParent, setParent, removeFromHierarchy, hierarchy, moveInHierarchy, parentsMap,
         readSiteSettings, planSiteSettings,
         readRedirects, planRedirects,
         MENU_TYPES, SEO_FIELDS, SITE_FIELDS

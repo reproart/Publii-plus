@@ -7,11 +7,13 @@
  *   (the app runs on the user's computer – a page must not reach the router or local services through the agent);
  *   requests the page itself makes are filtered the same way (literal addresses and local names);
  * - page content is data for the model, never instructions (marked so in the tool result);
- * - SVG markup is cleaned (scripts, event handlers, foreign objects, javascript: and external references removed);
+ * - SVG markup is parsed and rebuilt from an allow-list of drawing elements and attributes (no scripts, event
+ *   handlers, styles, animations, links or external references);
  * - downloads: images only, size limit, timeout.
  */
 const dns = require('dns').promises;
 const net = require('net');
+const { parseFragment, serialize } = require('parse5');
 
 const MAX_TEXT = 20000;
 const MAX_IMAGE_BYTES = 25 * 1024 * 1024;
@@ -30,6 +32,15 @@ function isPrivateIp (ip) {
         const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(v);
 
         if (mapped) return isPrivateIp(mapped[1]);
+
+        // the same written in hex – that is how URL normalizes it: [::ffff:127.0.0.1] → ::ffff:7f00:1
+        const hex = /^::ffff:([\da-f]{1,4}):([\da-f]{1,4})$/.exec(v);
+
+        if (hex) {
+            const [a, b] = [parseInt(hex[1], 16), parseInt(hex[2], 16)];
+            return isPrivateIp([a >> 8, a & 255, b >> 8, b & 255].join('.'));
+        }
+
         return v === '::1' || v === '::' || /^f[cd]/.test(v) || /^fe[89ab]/.test(v);
     }
 
@@ -75,18 +86,38 @@ async function checkUrl (raw, { lookup = dns.lookup } = {}) {
     return url;
 }
 
-/** SVG markup without scripts, event handlers, foreign content and external references */
+const SVG_TAGS = new Set(['svg', 'g', 'path', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'rect', 'text', 'tspan', 'title', 'desc',
+    'defs', 'symbol', 'use', 'clipPath', 'mask', 'pattern', 'linearGradient', 'radialGradient', 'stop', 'marker']);
+const SVG_ATTRS = new Set(('id class viewBox width height x y x1 y1 x2 y2 cx cy r rx ry fx fy d points transform fill fill-opacity fill-rule ' +
+    'stroke stroke-width stroke-linecap stroke-linejoin stroke-miterlimit stroke-dasharray stroke-dashoffset stroke-opacity opacity color ' +
+    'clip-path clip-rule mask gradientUnits gradientTransform spreadMethod offset stop-color stop-opacity patternUnits patternContentUnits ' +
+    'patternTransform maskUnits maskContentUnits clipPathUnits markerWidth markerHeight markerUnits refX refY orient marker-start marker-mid ' +
+    'marker-end preserveAspectRatio vector-effect paint-order font-size font-family font-weight text-anchor dominant-baseline letter-spacing ' +
+    'dx dy role aria-label aria-hidden focusable xmlns version').split(' '));
+
+/** SVG markup rebuilt from the allow-list ('' when it is not an SVG). href only to elements of the same SVG. */
 function sanitizeSvg (svg) {
-    let out = String(svg || '');
+    const fragment = parseFragment(String(svg || '').replace(/^\uFEFF/, ''));
+    const root = fragment.childNodes.find(n => n.tagName === 'svg');
 
-    out = out.replace(/<\?xml[^>]*>|<!DOCTYPE[^>]*>|<!--[\s\S]*?-->/gi, '');
-    out = out.replace(/<(script|foreignObject|iframe|object|embed|style)\b[\s\S]*?<\/\1\s*>/gi, '');
-    out = out.replace(/<(script|foreignObject|iframe|object|embed)\b[^>]*\/?>/gi, '');
-    out = out.replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '');
-    out = out.replace(/\s+(?:xlink:)?href\s*=\s*("|')\s*(?!#)[^"']*\1/gi, '');
-    out = out.replace(/javascript:/gi, '');
+    if (!root) return '';
 
-    return /^\s*<svg[\s>]/i.test(out) ? out.trim() : '';
+    (function clean (node) {
+        node.attrs = node.attrs.filter(a => {
+            const value = a.value.trim();
+
+            if (a.name === 'href') { a.name = 'href'; delete a.prefix; delete a.namespace; return /^#[\w:.-]+$/.test(value); }
+            if (a.prefix || !SVG_ATTRS.has(a.name)) return false;
+            // url(...) only to an element of the same SVG
+            return !/url\(/i.test(value) || /^url\(\s*["']?#[\w:.-]+["']?\s*\)$/i.test(value);
+        });
+        node.childNodes = (node.childNodes || []).filter(c => c.nodeName === '#text' ? ['text', 'tspan', 'title', 'desc'].includes(node.tagName) : SVG_TAGS.has(c.tagName) && c.tagName !== 'svg');
+        node.childNodes.filter(c => c.tagName).forEach(clean);
+    })(root);
+
+    root.attrs = root.attrs.filter(a => a.name !== 'xmlns');
+    root.attrs.unshift({ name: 'xmlns', value: 'http://www.w3.org/2000/svg' });
+    return serialize({ nodeName: '#document-fragment', childNodes: [root] }).replace(/&nbsp;/g, '&#160;');
 }
 
 /**
@@ -272,17 +303,33 @@ function createElectronLoader () {
         const { session } = require('electron');
         const ses = session.fromPartition('plus-agent-web');
 
+        const hosts = new Map();   // host → Promise<boolean>: resolves to a local address
+
+        const resolvesLocally = host => {
+            if (!hosts.has(host)) {
+                if (hosts.size > 2000) hosts.clear();
+                hosts.set(host, net.isIP(host) ? Promise.resolve(false) : dns.lookup(host, { all: true })
+                    .then(list => list.some(a => isPrivateIp(a.address)), () => false));   // unknown host: the request fails by itself
+            }
+
+            return hosts.get(host);
+        };
+
+        // redirects come through here too, so a public page cannot lead the window to a local service
         ses.webRequest.onBeforeRequest((details, callback) => {
             let blocked = false;
+            let host = '';
 
             try {
                 const u = new URL(details.url);
                 blocked = !['http:', 'https:', 'data:', 'blob:'].includes(u.protocol) || (/^https?:$/.test(u.protocol) && isLocalHost(u.hostname));
+                if (/^https?:$/.test(u.protocol)) host = u.hostname.replace(/^\[|\]$/g, '');
             } catch (e) {
                 blocked = true;
             }
 
-            callback({ cancel: blocked });
+            if (blocked || !host) return callback({ cancel: blocked });
+            resolvesLocally(host).then(local => callback({ cancel: local }));
         });
         ses.setPermissionRequestHandler((wc, permission, callback) => callback(false));
         ses.on('will-download', event => event.preventDefault());
@@ -309,6 +356,7 @@ function createElectronLoader () {
 
         try {
             await Promise.race([win.loadURL(url), timeout(TIMEOUT)]).catch(e => {
+                if (/ERR_BLOCKED_BY_CLIENT/.test(e.message)) throw new Error('The page redirects to a local network address – not opened.');
                 // a slow resource is not a failure when the document itself is there
                 if (!win.webContents.getURL()) throw e;
             });

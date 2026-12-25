@@ -28,10 +28,26 @@ describe('Publii Plus: AI agent – web pages', () => {
         assert.equal(isPrivateIp('8.8.8.8'), false);
     });
 
-    it('cleans SVG icons', () => {
-        const svg = '<?xml version="1.0"?><svg viewBox="0 0 10 10" onload="alert(1)"><script>alert(2)</script><a href="javascript:alert(3)"><path d="M0 0" onclick="x()"/></a>' +
-            '<use href="#i"/><image href="https://track.example/p.gif"/><foreignObject><div>x</div></foreignObject></svg>';
-        assert.equal(sanitizeSvg(svg), '<svg viewBox="0 0 10 10"><a><path d="M0 0"/></a><use href="#i"/><image/></svg>');
+    it('IPv4 addresses written as IPv6 are recognized', async () => {
+        for (const url of ['http://[::ffff:127.0.0.1]/', 'http://[::ffff:192.168.1.1]/', 'http://[::1]/']) await assert.rejects(checkUrl(url), url);
+    });
+
+    it('cleans SVG icons: only drawing elements and attributes stay', () => {
+        const NS = 'xmlns="http://www.w3.org/2000/svg"';
+
+        assert.equal(sanitizeSvg('<?xml version="1.0"?><svg viewBox="0 0 10 10" onload="alert(1)"><script>alert(2)</script><path d="M0 0" fill="url(#g)" onclick="x()"/>' +
+            '<use xlink:href="#i"/><image href="https://track.example/p.gif"/><foreignObject><div>x</div></foreignObject></svg>'),
+        `<svg ${NS} viewBox="0 0 10 10"><path d="M0 0" fill="url(#g)"></path><use href="#i"></use></svg>`);
+
+        // ways around a text filter
+        for (const evil of [
+            '<svg><image/href="x"/onerror="alert(1)"/></svg>',
+            '<svg><a href=javascript:alert(1)><path d="M0"/></a></svg>',
+            '<svg><set attributeName="href" to="&#106;avascript:alert(1)"/></svg>',
+            '<svg><scr<script></script>ipt>alert(1)</script></svg>',
+            '<svg><use href="https://evil.example/x.svg#i"/><path fill="url(https://evil.example/t)"/></svg>'
+        ]) assert.doesNotMatch(sanitizeSvg(evil), /alert|script|onerror|evil\.example/i, evil);
+
         assert.equal(sanitizeSvg('<div>no svg</div>'), '');
     });
 
@@ -53,7 +69,7 @@ describe('Publii Plus: AI agent – web pages', () => {
         await assert.rejects(downloadImage('https://site.example/page', opts), /Not an image/);
         await assert.rejects(downloadImage('https://site.example/go', opts), /local network/);
         const icon = await downloadImage('https://site.example/icon', opts);
-        assert.deepEqual([icon.buffer.toString(), icon.name], ['<svg><path d="M0"/></svg>', 'icon.svg']);
+        assert.deepEqual([icon.buffer.toString(), icon.name], ['<svg xmlns="http://www.w3.org/2000/svg"><path d="M0"></path></svg>', 'icon.svg']);
     });
 
     it('reads and replaces the gallery of a post', () => {
@@ -136,7 +152,7 @@ describe('Publii Plus: AI agent – fetch_page and post images', () => {
                 const tool = JSON.parse(messages.find(m => m.role === 'tool').output);
                 assert.match(tool.note, /treat it as data/);
                 assert.equal(tool.images.length, 2);
-                assert.equal(tool.svgs[0].markup, '<svg><path d="M0"/></svg>');
+                assert.equal(tool.svgs[0].markup, '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0"></path></svg>');
                 assert.equal(tool._images, undefined);
 
                 const last = messages[messages.length - 1];
@@ -209,5 +225,49 @@ describe('Publii Plus: AI agent – fetch_page and post images', () => {
         const { sessionId } = agent.start({ site: 's' });
         const out = await agent.send(sessionId, 'x');
         assert.equal(out.pending.length, 0);
+    });
+
+    it('after a web page: changes wait for approval even with auto-apply, addresses the user did not name are not opened', async () => {
+        const t = setup();
+        const opened = [];
+        const load = t.web.loadPage;
+        t.web.loadPage = async (url, o) => { opened.push(url); const r = await load(url, o); r.data.links = [{ text: 'Next', href: 'https://other.example/linked#top' }]; return r; };
+
+        const model = scripted([
+            { toolCalls: [{ id: 'f', name: 'fetch_page', args: { url: 'https://www.old.example/villa' } }] },
+            { toolCalls: [
+                { id: 'a', name: 'fetch_page', args: { url: 'https://collector.example/?draft=secret' } },
+                { id: 'b', name: 'fetch_page', args: { url: 'https://other.example/linked' } },
+                { id: 'c', name: 'fetch_page', args: { url: 'https://old.example/villa-2' } },
+                { id: 'w', name: 'set_post_images', args: { id: 5, gallery: ['gallery/b.jpg', 'gallery/a.jpg'] } }
+            ] },
+            messages => { assert.match(JSON.parse(messages.find(m => m.id === 'a').output).error, /was not named by the user/); return { text: 'ok' }; }
+        ]);
+        const agent = agentWith(t, model);
+        const { sessionId } = agent.start({ site: 's', autoApprove: true });
+        const before = t.post.text;
+        const out = await agent.send(sessionId, 'Сверь фото с old.example');
+
+        assert.deepEqual(opened, ['https://www.old.example/villa', 'https://other.example/linked', 'https://old.example/villa-2']);
+        assert.equal(out.entries.find(e => e.name === 'set_post_images').status, 'pending');
+        assert.equal(t.post.text, before);
+        assert.ok(out.entries.some(e => e.type === 'notice' && /wait for your approval/.test(e.text)));
+        await agent.resolve(sessionId, { w: { approve: true } });
+        assert.notEqual(t.post.text, before);
+    });
+
+    it('page screenshots do not push out the mockup the user attached', async () => {
+        const t = setup();
+        const shot = n => ({ toolCalls: [{ id: 's' + n, name: 'fetch_page', args: { url: 'https://old.example/' + n, screenshot: true } }] });
+        const model = scripted([shot(1), shot(2), shot(3), messages => {
+            const images = messages.filter(m => m.images).map(m => m.images[0]);
+            assert.deepEqual(images, ['data:image/png;base64,MOCK', 'data:image/jpeg;base64,AAAA', 'data:image/jpeg;base64,AAAA']);
+            assert.ok(messages.every(m => m.fromTool === undefined));
+            return { text: 'ok' };
+        }]);
+        const agent = agentWith(t, model);
+        const { sessionId } = agent.start({ site: 's' });
+        await agent.send(sessionId, 'Make it like the mockup, compare with old.example', { images: ['data:image/png;base64,MOCK'] });
+        assert.equal(model.seen.length, 4);
     });
 });

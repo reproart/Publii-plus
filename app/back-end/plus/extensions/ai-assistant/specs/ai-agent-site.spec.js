@@ -222,4 +222,46 @@ describe('Publii Plus: AI agent – menus, theme settings, pages, website settin
         assert.equal(fs.readFileSync(path.join(rootFiles, '_redirects'), 'utf8'), '/old /new 301\n');
         assert.match((await runWrite(t, 'set_redirects', { rules: [{ from: 'product', to: '/x/' }] })).error, /must be a path starting with \//);
     });
+
+    it('several changes proposed together: all of them stay, each undo takes back only its own', async () => {
+        const t = setup();
+        const agent = agentFor(t, [
+            { toolCalls: [
+                { id: 'm1', name: 'set_menu', args: { menu: 'Main menu', items: [{ label: 'A', type: 'frontpage', items: [{ label: 'a1', type: 'tags' }] }, { label: 'B', type: 'frontpage', items: [{ label: 'b1', type: 'tags' }] }] } },
+                { id: 'm2', name: 'set_menu', args: { menu: 'Footer', position: 'footerMenu', items: [{ label: 'F', type: 'frontpage' }] } },
+                { id: 't1', name: 'set_theme_settings', args: { values: { heroType: 'static' } } },
+                { id: 't2', name: 'set_theme_settings', args: { values: { propertiesHome: true } } },
+                { id: 's1', name: 'set_site_settings', args: { display_name: 'PaphosHome' } },
+                { id: 's2', name: 'set_site_settings', args: { seo: { homepageMetaTitle: 'Дом' } } },
+                { id: 'p1', name: 'create_page', args: { title: 'One' } },
+                { id: 'p2', name: 'create_page', args: { title: 'Two' } }
+            ] },
+            { text: 'ok' }
+        ]);
+        const { sessionId } = agent.start({ site: 'ph' });
+        const first = await agent.send(sessionId, 'x');
+        const card = id => first.entries.find(e => e.callId === id).id;
+
+        // edited in Publii's own screen while the proposals were waiting
+        const c = t.read('site.config.json');
+        fs.writeFileSync(path.join(t.cfg, 'site.config.json'), JSON.stringify({ ...c, language: 'uk' }));
+        await agent.resolve(sessionId, Object.fromEntries(first.pending.map(p => [p.callId, { approve: true }])));
+
+        const menus = () => t.read('menu.config.json').map(m => [m.name, m.position, m.items.map(i => i.label).join()]);
+        const ids = t.read('menu.config.json').flatMap(m => m.items.flatMap(i => [i.id, ...i.items.map(x => x.id)]));
+
+        assert.deepEqual(menus(), [['Main menu', 'mainMenu', 'A,B'], ['Footer', 'footerMenu', 'F']]);
+        assert.equal(new Set(ids).size, ids.length, 'ids are unique in the whole menu');
+        assert.deepEqual(t.read('theme.config.json').customConfig, { heroType: 'static', propertiesHome: true });
+        assert.deepEqual([t.read('site.config.json').displayName, t.read('site.config.json').advanced.homepageMetaTitle, t.read('site.config.json').language], ['PaphosHome', 'Дом', 'uk']);
+        assert.equal(t.read('pages.config.json').length, 2);
+
+        for (const id of ['m1', 't1', 's1', 'p1']) agent.undo(sessionId, card(id));
+
+        assert.deepEqual(menus(), [['Main menu', 'mainMenu', 'RU'], ['Footer', 'footerMenu', 'F']]);
+        assert.deepEqual(t.read('theme.config.json').customConfig, { propertiesHome: true });
+        assert.deepEqual([t.read('site.config.json').displayName, t.read('site.config.json').advanced.homepageMetaTitle], ['ru', 'Дом']);
+        assert.deepEqual(t.siteTools.listPages('ph').pages.map(p => p.title), ['Two']);
+        assert.equal(t.read('pages.config.json').length, 1);
+    });
 });

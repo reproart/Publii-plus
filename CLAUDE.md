@@ -55,7 +55,9 @@ before the next model call. Shared Publii image upload: `app/back-end/plus/lib/u
 Site tools: `agent/site-tools.js` (menus, theme settings, pages hierarchy, site settings whitelist, `_redirects` block; each plan
 returns apply/undo); tools `get_menus`/`set_menu`, `get_theme_settings`/`set_theme_settings`, `list_pages`/`read_page`/`create_page`/
 `update_page`, `get_site_settings`/`set_site_settings`, `set_redirects`. A write's `apply()` may return `refresh: 'site'` – the chat
-then reloads the website into the store (`app-site-reload`).
+then reloads the website into the store (`app-site-reload`). Several plans can be pending at once: `apply()` must read the file
+again and change only its own part, `undo()` takes back only that part (never a whole-file snapshot). After `fetch_page` the
+session is `sawWeb`: auto-apply is off and only hosts the user named / links already seen may be opened.
 
 Content inbox: `app/back-end/plus/extensions/content-inbox/` (front-matter.js YAML subset, sources.js GitHub trees/blobs +
 local folder, importer.js file↔post mapping/conflicts/images via Publii's uploader, publisher.js render+sync with Publii's

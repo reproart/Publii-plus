@@ -74,7 +74,14 @@ function createModel (dump) {
     const meta = new Map();
     const posts = new Map();
 
+    const oldSlugs = new Map();   // the only meta key we need that repeats: earlier addresses, redirected by WordPress
+
     for (const row of tables.postmeta) {
+        if (row.meta_key === '_wp_old_slug' && row.meta_value) {
+            if (!oldSlugs.has(row.post_id)) oldSlugs.set(row.post_id, []);
+            oldSlugs.get(row.post_id).push(String(row.meta_value));
+        }
+
         if (!meta.has(row.post_id)) meta.set(row.post_id, {});
         meta.get(row.post_id)[row.meta_key] = row.meta_value;
     }
@@ -102,6 +109,7 @@ function createModel (dump) {
         uploadsUrl,
         posts,
         meta: id => meta.get(id) || {},
+        oldSlugs: id => [...new Set(oldSlugs.get(id) || [])],
         terms: (id, tax) => (termsOf.get(id) || []).filter(t => !tax || t.taxonomy === tax),
 
         /** Attachment → { id, url, file, alt, title } (null when missing) */
@@ -236,6 +244,12 @@ function scan (model) {
             plugins: model.plugins(),
             theme: model.options.template || '',
             permalinks: model.options.permalink_structure || '',
+            taxonomyBases: {
+                category: model.options.category_base || 'category',
+                post_tag: model.options.tag_base || 'tag',
+                product_cat: (unserialize(model.options.woocommerce_permalinks) || {}).category_base || 'product-category',
+                product_tag: (unserialize(model.options.woocommerce_permalinks) || {}).tag_base || 'product-tag'
+            },
             productBase: (unserialize(model.options.woocommerce_permalinks) || {}).product_base || '/product',
             currency: model.options.woocommerce_currency || ''
         },

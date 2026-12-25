@@ -158,10 +158,61 @@ describe('Publii Plus: WordPress import – scan and conversion', () => {
 
     it('redirects for every language', () => {
         const items = buildItems(model, mapping);
-        assert.equal(redirects(items.slice(0, 1), { langPaths: { ru: '', en: '/en' } }).split('\n').slice(1, 3).join('\n'),
+        assert.equal(redirects(items.slice(0, 1), { langPaths: { ru: '', en: '/en' }, urls: { ru: { cleanUrls: true }, en: { cleanUrls: true } } }).split('\n').slice(1, 3).join('\n'),
             '/product/villa-sea-as1123/  /villa-sea-as1123/  301\n/en/product/villa-sea-as1123/  /en/villa-sea-as1123/  301');
         assert.equal(mergeRedirects('/a /b 301\n', 'X'), '/a /b 301\n\n# --- Publii Plus: WordPress redirects (start) ---\nX\n# --- Publii Plus: WordPress redirects (end) ---\n');
         assert.equal(mergeRedirects(mergeRedirects('/a /b 301\n', 'X'), 'Y').match(/X|Y/g).join(), 'Y');
+    });
+});
+
+describe('Publii Plus: WordPress import – addresses', () => {
+    const item = (key, slug, extra = {}) => ({ key, type: 'product', slug, oldPath: `/product/${slug}/`, oldPaths: [], langs: { ru: {}, en: {} }, ...extra });
+    const lines = text => text.trim().split('\n').slice(1).map(l => l.replace(/ {2}/g, ' '));
+
+    it('follow the URL settings of each website and the real slug of the post', () => {
+        const out = lines(redirects([item('a', 'villa')], {
+            langPaths: { ru: '', en: '/en' },
+            urls: { ru: { cleanUrls: false }, en: { cleanUrls: true, postsPrefix: 'objects' } },
+            slugOf: (i, lang) => lang === 'en' ? 'villa-2' : i.slug
+        }));
+        assert.deepEqual(out, ['/product/villa/ /villa.html 301', '/en/product/villa/ /en/objects/villa-2/ 301']);
+    });
+
+    it('earlier addresses and category pages; an address in use is never redirected', () => {
+        const clean = { cleanUrls: true, tagsPrefix: 'tags' };
+        const items = [item('a', 'villa', { oldPaths: ['/product/old-villa/', '/product/flat/'], langs: { ru: {} } }), item('b', 'flat', { langs: { ru: {} } }), item('c', 'post', { oldPath: '/post/', oldPaths: ['/villa/'], langs: { ru: {} } })];
+        const mapping = { types: [{ type: 'product', enabled: true, tags: [{ slug: 'properties' }], terms: { 'product_cat:apartments': { action: 'tag', slug: 'flats' }, 'product_cat:all': { action: 'ignore' }, 'other:x': { action: 'tag' } } }] };
+
+        assert.deepEqual(lines(redirects(items, { langPaths: { ru: '' }, urls: { ru: clean }, mapping, bases: { product_cat: 'product-category' } })), [
+            '/product/villa/ /villa/ 301',
+            '/product/flat/ /flat/ 301',
+            '/product/old-villa/ /villa/ 301',
+            '/product-category/apartments/ /tags/flats/ 301',
+            '/product-category/all/ /tags/properties/ 301'
+        ]);
+    });
+});
+
+describe('Publii Plus: WordPress import – image downloads', () => {
+    const { createImageFetcher } = require('../index');
+    const fetcher = answers => {
+        const waits = [];
+        const fetchImage = createImageFetcher({
+            cacheDir: fs.mkdtempSync(path.join(os.tmpdir(), 'plus-wp-cache-')),
+            wait: async ms => { waits.push(ms); },
+            fetchImpl: async () => { const status = answers.shift(); return { ok: status === 200, status, arrayBuffer: async () => new Uint8Array([1]).buffer }; }
+        });
+        return { fetchImage, waits, answers };
+    };
+
+    it('waits and tries again when the server is busy, gives up at once on a missing file', async () => {
+        const busy = fetcher([429, 503, 200]);
+        assert.equal((await busy.fetchImage('https://old.example/a.jpg')).length, 1);
+        assert.deepEqual(busy.waits, [2000, 4000]);
+
+        const gone = fetcher([404, 200]);
+        await assert.rejects(gone.fetchImage('https://old.example/a.jpg'), /HTTP 404/);
+        assert.equal(gone.answers.length, 1);
     });
 });
 
@@ -175,7 +226,7 @@ describe('Publii Plus: WordPress import – writing into Publii websites', () =>
 
         for (const site of Object.keys(sites)) {
             fs.mkdirSync(path.join(sitesDir, site, 'input', 'config'), { recursive: true });
-            fs.writeFileSync(path.join(sitesDir, site, 'input', 'config', 'site.config.json'), JSON.stringify({ name: site, language: site, advanced: { urls: {} } }));
+            fs.writeFileSync(path.join(sitesDir, site, 'input', 'config', 'site.config.json'), JSON.stringify({ name: site, language: site, advanced: { urls: { cleanUrls: true } } }));
             const db = new DatabaseSync(':memory:');
             db.exec(schema);
             db.prepare("INSERT INTO authors VALUES(null, 'Anna', 'anna', '', '{}', '{}')").run();
@@ -297,5 +348,52 @@ describe('Publii Plus: WordPress import – writing into Publii websites', () =>
         assert.equal(forced.updated, 1);
         assert.equal(ru.prepare('SELECT title FROM posts WHERE id = @id').get({ id: villa.id }).title, 'Вилла у моря');
         assert.equal(t.uploads.length, uploadsBefore, 'images are not uploaded again');
+    });
+
+    it('an interrupted item goes on with the same post, never creates a second one', async () => {
+        const t = setup();
+        const file = dumpFile();
+        const s = await t.service.scan('ru', file);
+
+        s.mapping.languages.en.site = '';
+        t.service.save('ru', { dumpFile: file, mapping: s.mapping, langPaths: s.langPaths, writeRedirects: false });
+
+        const update = t.data.updatePost;
+        t.data.updatePost = () => { throw new Error('disk full'); };
+        const failed = await t.service.run('ru');
+        assert.equal(failed.errors.filter(e => /disk full/.test(e)).length, 3);
+
+        t.data.updatePost = update;
+        t.tick(60000);
+        const next = await t.service.run('ru');
+        assert.deepEqual([next.created, next.updated, next.errors.length], [0, 3, 0]);
+        const rows = t.dbs.get('ru').prepare('SELECT slug, status FROM posts').all();
+        assert.equal(rows.length, 3);
+        assert.ok(rows.every(r => /published/.test(r.status) && !/-2$/.test(r.slug)));
+    });
+
+    it('photos with the same name get different names; a kept post with missing photos is reported', async () => {
+        const t = setup();
+        const db = t.dbs.get('ru');
+        const url = n => `https://old.example/wp-content/uploads/${n}/villa.jpg`;
+        let broken = true;
+        const names = [];
+        const writer = createWriter({
+            withSite: (site, fn) => fn(db),
+            data: t.data,
+            fetchImage: async u => { if (broken && u === url('02')) throw new Error('HTTP 503'); return Buffer.from(u); },
+            uploadImage: async (site, id, buffer, name) => { names.push(name); return { filename: 'gallery/' + name, thumb: 'gallery/' + name, size: '1x1' }; }
+        });
+        const item = { slug: 'villa', created: 1, viewSettings: {}, flags: [], tags: [], featured: null, gallery: ['01', '02', '03'].map(n => ({ url: url(n) })), langs: { ru: { title: 'T', html: '<p>x</p>', images: [] } } };
+        const first = await writer.writeItem({ item, lang: 'ru', site: 'ru', sourceLang: 'ru' });
+
+        assert.deepEqual(names, ['villa.jpg', 'villa-2.jpg']);
+        assert.equal(first.errors.length, 1);
+
+        db.prepare('UPDATE posts SET modified_at = modified_at + 60000').run();
+        broken = false;
+        const kept = await writer.writeItem({ item, lang: 'ru', site: 'ru', sourceLang: 'ru', entry: first.entry });
+        assert.equal(kept.action, 'edited');
+        assert.match(kept.errors[0], /^1 image\(s\) are missing/);
     });
 });

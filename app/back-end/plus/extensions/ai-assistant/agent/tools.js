@@ -612,7 +612,7 @@ const TOOLS = [
         kind: 'write',
         description: 'Replace all items of a menu (by name; a new name creates the menu) and optionally assign it to a theme position. ' +
             'Item types: page/post/tag (link = id from list_pages/list_posts/list_tags), frontpage, blogpage, tags, internal (link = path), ' +
-            'external (link = https://…), separator; items can have sub-items. remove=true deletes the menu.',
+            'external (link = https://…), separator; items can have sub-items. Keep css_class, rel, title and target of the items that stay. remove=true deletes the menu.',
         parameters: {
             type: 'object',
             properties: {
@@ -629,6 +629,9 @@ const TOOLS = [
                             link: { type: ['string', 'integer'] },
                             target: { type: 'string', enum: ['_self', '_blank'] },
                             hidden: { type: 'boolean' },
+                            title: { type: 'string' },
+                            rel: { type: 'string' },
+                            css_class: { type: 'string' },
                             items: { type: 'array', items: { type: 'object' } }
                         },
                         required: ['label', 'type']
@@ -770,7 +773,6 @@ const TOOLS = [
                 details: [`Status: ${status}`, `Template: ${template || 'default'}`, `Parent: ${parent || 'top level'}`, ...(args.slug ? [`Slug: ${args.slug}`] : [])],
                 diff: text ? ctx.createDiff('', text, 'page.md') : '',
                 apply () {
-                    const hierarchyBefore = JSON.stringify(ctx.siteTools.hierarchy(ctx.site));
                     const { id } = ctx.data.createPage(ctx.site, { title, text, slug: args.slug || '', status, template, metaTitle: args.meta_title || '', metaDescription: args.meta_description || '' });
 
                     ctx.siteTools.setParent(ctx.site, id, parent);
@@ -779,7 +781,7 @@ const TOOLS = [
                         refresh: 'site',
                         undo: () => {
                             ctx.data.deletePage(ctx.site, id);
-                            ctx.siteTools.writeHierarchy(ctx.site, JSON.parse(hierarchyBefore));
+                            ctx.siteTools.removeFromHierarchy(ctx.site, id);
                         }
                     };
                 }
@@ -842,7 +844,6 @@ const TOOLS = [
                 diff,
                 apply () {
                     const row = ctx.data.pageRow(ctx.site, before.id);
-                    const hierarchyBefore = ctx.siteTools.hierarchy(ctx.site);
 
                     if (Object.keys(fields).length) ctx.data.updatePage(ctx.site, before.id, fields);
                     if (newParent !== undefined) ctx.siteTools.setParent(ctx.site, before.id, newParent);
@@ -852,7 +853,7 @@ const TOOLS = [
                         refresh: 'site',
                         undo: () => {
                             ctx.data.restorePage(ctx.site, before.id, row);
-                            ctx.siteTools.writeHierarchy(ctx.site, hierarchyBefore);
+                            if (newParent !== undefined) ctx.siteTools.setParent(ctx.site, before.id, oldParent);
                         }
                     };
                 }
